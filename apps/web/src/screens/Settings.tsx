@@ -56,6 +56,12 @@ export function Settings() {
           />
         </div>
         <Toggle
+          checked={s.showTips}
+          onChange={(showTips) => set({ showTips })}
+          label="Show tips (ⓘ)"
+          hint="Small ⓘ icons next to labels explain what each number or option means."
+        />
+        <Toggle
           checked={s.showGaugeCluster}
           onChange={(showGaugeCluster) => set({ showGaugeCluster })}
           label="Gauge row on Overview"

@@ -7,6 +7,7 @@ import {
 } from '@gridwatch/core';
 import { fmtNum, fmtPrice, fmtUsd } from './format';
 import { stochArcColor } from './GridGauge';
+import { Tip } from './Tip';
 
 type Tf = '5m' | '15m' | '1h';
 
@@ -130,7 +131,13 @@ export function PausedCounter(p: PausedCounterProps) {
         {up ? '▲ ' : down ? '▼ ' : ''}
         {n}
       </div>
-      <div className="label mt-1">grid lines crossed</div>
+      <div className="label mt-1 flex items-center">
+        grid lines crossed
+        <Tip
+          title="Paused counter"
+          text="Grid lines price has crossed since the pause. Going up, the sells you missed all fill at once when you resume, at about today's price: N lines earn about N×(N+1)÷2 grids instead of N. Going down, the missed buys all fill at once at the lower price."
+        />
+      </div>
 
       {bars.length > 0 && (
         <svg

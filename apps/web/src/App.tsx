@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { TipLayer } from './ui/Tip';
 import { engine, type Tab } from './engine/engine';
 import { useStore } from './engine/store';
 import { Alerts } from './screens/Alerts';
@@ -148,6 +149,7 @@ export function App() {
       </main>
       <TabBar />
       <ToastView />
+      <TipLayer />
       <SheetHost />
     </>
   );

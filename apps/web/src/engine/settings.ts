@@ -44,6 +44,8 @@ export interface Settings {
   gaugeStochRings: boolean;
   perCardGauge: Record<string, boolean>;
   showStoch: boolean;
+  /** Show the ⓘ tips next to labels. */
+  showTips: boolean;
   perCardStoch: Record<string, boolean>;
   stoch: StochRsiSettings;
   stochPerSymbol: Record<string, Partial<StochRsiSettings>>;
@@ -78,6 +80,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gaugeStochRings: true,
   perCardGauge: {},
   showStoch: true,
+  showTips: true,
   perCardStoch: {},
   stoch: { ...DEFAULT_STOCH_RSI },
   stochPerSymbol: {},

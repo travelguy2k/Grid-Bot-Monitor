@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { useTipsOn } from './Tip';
 
 /**
  * A small ⓘ next to a heading. Tap (or hover on desktop) to show what the options mean.
@@ -6,6 +7,8 @@ import { useState, type ReactNode } from 'react';
  */
 export function InfoTip({ title, children }: { title: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const on = useTipsOn();
+  if (!on) return null;
   return (
     <>
       <button

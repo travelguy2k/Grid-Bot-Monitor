@@ -4,6 +4,7 @@ import { useStore } from '../engine/store';
 import { GridGauge, type GaugeTrigger } from '../ui/GridGauge';
 import { IndicatorBackdrop } from '../ui/IndicatorBackdrop';
 import { PausedCounter } from '../ui/PausedCounter';
+import { Tip } from '../ui/Tip';
 import { StochChips } from '../ui/StochChips';
 import { botToday, kindLabel, kindShort, liqDistancePct, macdGaugeValue, statusTone } from '../ui/botStats';
 import { fmtTokens, fmtDuration, fmtNum, fmtPrice, fmtSigned, fmtUsd, toneClass, toneOf } from '../ui/format';
@@ -170,7 +171,10 @@ export function BotCard({ id }: { id: string }) {
                   className="absolute top-0 left-1 z-10 flex min-h-[32px] flex-col items-start text-left"
                   onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'profit_today' })}
                 >
-                  <span className="label">Today</span>
+                  <span className="label flex items-center">
+                    Today
+                    <Tip title={'Today'} text={"This bot's grid profit today in USDT."} />
+                  </span>
                   <span className={`num text-[15px] font-semibold ${toneClass[toneOf(today.profit)]}`}>
                     {fmtSigned(today.profit, 2)}
                   </span>
@@ -179,11 +183,29 @@ export function BotCard({ id }: { id: string }) {
                   className="absolute top-0 right-1 z-10 flex min-h-[32px] flex-col items-end text-right"
                   onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'apr_today' })}
                 >
-                  <span className="label">APR</span>
+                  <span className="label flex items-center">
+                    <Tip
+                      title={'APR'}
+                      text={
+                        "This bot's grid profit today, as a yearly rate on its investment. Faded early in the day."
+                      }
+                    />
+                    APR
+                  </span>
                   <span className={`num text-[15px] font-semibold ${today.aprEarly ? 'opacity-50' : ''}`}>
                     {today.apr === null ? '—' : `${fmtNum(today.apr, 0)}%`}
                   </span>
                 </button>
+                {!paused && (
+                  <span className="absolute top-[52px] left-1 z-10">
+                    <Tip
+                      title={'Grid gauge'}
+                      text={
+                        'Three grid lines: buy on the left, the current line at the top, sell on the right. The pointer is the price; the centre shows grids completed today and flashes BUY or SELL when a line fills. The inner arcs are Stoch RSI (S) and MACD (M).'
+                      }
+                    />
+                  </span>
+                )}
                 {paused ? (
                   <PausedCounter
                     grid={d.grid}
@@ -238,29 +260,45 @@ export function BotCard({ id }: { id: string }) {
             {/* One slim stats line; each item still opens its detail sheet. */}
             <div className="grid grid-cols-3 gap-x-2 text-[12px]" data-testid="stats-line">
               <button
-                className="flex min-h-[32px] items-center gap-1"
+                className="flex min-h-[32px] items-center gap-1 justify-self-start"
                 onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'tokens_today' })}
               >
                 <span className="text-faint">{d.base}</span>
                 <span className={`num font-medium ${toneClass[toneOf(today.tokens)]}`}>
                   {fmtTokens(today.tokens)}
                 </span>
+                <Tip
+                  title={'Coins earned today'}
+                  text={'Coins this grid has added to (or taken from) its holdings today.'}
+                />
               </button>
               {isFutures && (
-                <span className="flex min-h-[32px] items-center gap-1">
+                <span className="flex min-h-[32px] items-center gap-1 justify-self-center">
                   <span className="text-faint">uPnL</span>
                   <span className={`num font-medium ${toneClass[toneOf(d.unrealizedPnl)]}`}>
                     {fmtSigned(d.unrealizedPnl, 2)}
                   </span>
+                  <Tip
+                    title={'uPnL'}
+                    text={
+                      "Unrealized profit or loss on the bot's open futures position: what you'd make or lose if it closed at the current price."
+                    }
+                  />
                 </span>
               )}
               {isFutures && (
                 <span
-                  className={`flex min-h-[32px] items-center gap-1 ${liq !== null && liq < settings.liqWarnPct ? 'text-warn' : ''}`}
+                  className={`flex min-h-[32px] items-center gap-1 justify-self-end ${liq !== null && liq < settings.liqWarnPct ? 'text-warn' : ''}`}
                   title={`Position ${fmtNum(d.position, 2)}`}
                 >
                   <span className="text-faint">Liq</span>
                   <span className="num font-medium">{liq === null ? '—' : `${fmtNum(liq, 1)}%`}</span>
+                  <Tip
+                    title={'Liq'}
+                    text={
+                      'How far price is from the liquidation price, in %. Below your warning level it turns amber.'
+                    }
+                  />
                 </span>
               )}
             </div>
@@ -318,7 +356,16 @@ export function BotCard({ id }: { id: string }) {
             {left}
             <div className="flex min-w-0 flex-1 flex-col">
               {rowStoch && (left || right) && (
-                <div className="mb-0.5 text-center text-[10px] leading-none text-faint">Stoch RSI</div>
+                <div className="mb-0.5 flex items-center justify-center text-[10px] leading-none text-faint">
+                  Stoch RSI
+                  <Tip
+                    title={'Stoch RSI'}
+                    text={
+                      'Momentum per timeframe (0–100). Above 80 (red) is overbought, below 20 (green) oversold. ✕ means %K just crossed %D. Tap a chip for details.'
+                    }
+                    className="-my-1"
+                  />
+                </div>
               )}
               {rowStoch && (
                 <StochChips

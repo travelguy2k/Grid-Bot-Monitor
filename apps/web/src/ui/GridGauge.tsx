@@ -400,7 +400,11 @@ export function GridGauge(p: GridGaugeProps) {
   const atLine = signedDist <= 0;
   const showNext = p.center === 'next' && !m.pinned && p.price !== null;
   // 'next' mode: the centre shows today's grid count, and flashes BUY / SELL when a line fills.
-  const priceText = showNext ? (fill ? fill.side : (p.topStat?.value ?? '—')) : fmtPrice(p.price, p.precision);
+  const priceText = showNext
+    ? fill
+      ? fill.side
+      : (p.topStat?.value ?? '—')
+    : fmtPrice(p.price, p.precision);
   const priceFont = showNext
     ? Math.min(full ? 30 : 16, (innerR * 1.8) / (0.62 * (priceText.length + 1)))
     : Math.min(full ? 22 : 13, (innerR * 1.8) / (0.62 * (priceText.length + 1)));

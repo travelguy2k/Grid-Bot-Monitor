@@ -6,6 +6,7 @@ import { IndicatorBackdrop } from '../ui/IndicatorBackdrop';
 import { macdGaugeValue, portfolioToday } from '../ui/botStats';
 import { fmtAgo, fmtNum, fmtSigned, fmtTime, fmtUsd, toneClass, toneOf } from '../ui/format';
 import { Button, Card, Label, LiveNum, Pill, Sparkline } from '../ui/primitives';
+import { Tip } from '../ui/Tip';
 import { BotCard, dragTrigger, gaugeTriggers } from './BotCard';
 
 function ConnectionPill() {
@@ -47,7 +48,15 @@ function Hero() {
   return (
     <Card className="p-4">
       <div className="flex items-center justify-between">
-        <Label>Total equity</Label>
+        <div className="flex items-center">
+          <Label>Total equity</Label>
+          <Tip
+            title={'Total equity'}
+            text={
+              "Everything in your Pionex account in USDT: bots, positions and spare balance. The line under it is today's change since the day started."
+            }
+          />
+        </div>
         <ConnectionPill />
       </div>
       <div className="mt-1 flex items-end justify-between gap-3">
@@ -78,24 +87,60 @@ function StatRow() {
   const t = portfolioToday(views, settings);
   const running = views.filter((v) => v.detail.status === 'running').length;
   const paused = views.filter((v) => v.detail.status === 'paused').length;
-  const cells: { k: string; label: string; value: string; tone?: 'up' | 'down' | 'muted'; dim?: boolean }[] =
-    [
-      {
-        k: 'profit_today',
-        label: 'Grid $ today',
-        value: t.profit === null ? '—' : `${t.profit < 0 ? '−' : '+'}$${fmtNum(Math.abs(t.profit), 2)}`,
-        tone: toneOf(t.profit),
-      },
-      {
-        k: 'apr_today',
-        label: 'APR today',
-        value: t.apr === null ? '—' : `${fmtNum(t.apr, 0)}%`,
-        dim: t.aprEarly,
-      },
-      { k: 'grids_today', label: 'Grids today', value: t.grids === null ? '—' : String(t.grids) },
-      { k: 'funding_today', label: 'Funding', value: fmtSigned(t.funding, 2), tone: toneOf(t.funding) },
-      { k: 'bots', label: paused ? `${paused} paused` : 'Running', value: `${running}/${views.length}` },
-    ];
+  const cells: {
+    k: string;
+    label: string;
+    value: string;
+    tone?: 'up' | 'down' | 'muted';
+    dim?: boolean;
+    tip?: [string, string];
+  }[] = [
+    {
+      k: 'profit_today',
+      label: 'Grid $ today',
+      value: t.profit === null ? '—' : `${t.profit < 0 ? '−' : '+'}$${fmtNum(Math.abs(t.profit), 2)}`,
+      tone: toneOf(t.profit),
+      tip: [
+        'Grid $ today',
+        'USDT the grids have earned today from completed buy-then-sell (or sell-then-buy) pairs. Funding and open-position gains are not included.',
+      ],
+    },
+    {
+      k: 'apr_today',
+      label: 'APR today',
+      value: t.apr === null ? '—' : `${fmtNum(t.apr, 0)}%`,
+      dim: t.aprEarly,
+      tip: [
+        'APR today',
+        "Today's grid profit scaled up to a yearly rate on the money invested. Faded early in the day, when a few hours of data can swing it a lot.",
+      ],
+    },
+    {
+      k: 'grids_today',
+      label: 'Grids today',
+      value: t.grids === null ? '—' : String(t.grids),
+      tip: [
+        'Grids today',
+        'How many grid pairs completed today. Each one is a buy and a sell one grid apart, and earns one grid of profit.',
+      ],
+    },
+    {
+      k: 'funding_today',
+      label: 'Funding',
+      value: fmtSigned(t.funding, 2),
+      tone: toneOf(t.funding),
+      tip: [
+        'Funding',
+        'Futures funding fees paid (−) or received (+) today. Charged every few hours while a futures position is open, even when the bot is paused.',
+      ],
+    },
+    {
+      k: 'bots',
+      label: paused ? `${paused} paused` : 'Running',
+      value: `${running}/${views.length}`,
+      tip: ['Running', 'How many bots are running out of all your bots. Tap to see the paused ones.'],
+    },
+  ];
   return (
     <div className="@container" data-testid="stat-row">
       <div className="grid grid-cols-3 gap-1.5 @min-[340px]:grid-cols-5">
@@ -105,7 +150,10 @@ function StatRow() {
             className="card min-h-[60px] px-2 py-2 text-left"
             onClick={() => engine.open({ kind: 'stat', botId: null, stat: c.k })}
           >
-            <div className="label leading-tight">{c.label}</div>
+            <div className="label flex items-start justify-between leading-tight">
+              <span>{c.label}</span>
+              {c.tip && <Tip title={c.tip[0]} text={c.tip[1]} className="-mt-1 -mr-1.5" />}
+            </div>
             <div
               className={`num mt-0.5 truncate text-[15px] font-semibold ${c.tone ? toneClass[c.tone] : ''} ${c.dim ? 'opacity-50' : ''}`}
             >
