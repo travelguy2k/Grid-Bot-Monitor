@@ -48,12 +48,27 @@ export interface WidgetBot {
   grid: { lower: number; upper: number; rows: number; mode: string } | null;
 }
 
+/** What the background job needs to check Stoch RSI and notify while the app is closed. */
+export interface BackgroundStochAlert {
+  enabled: boolean;
+  timeframes: string[];
+  overbought: number;
+  oversold: number;
+  requireAll: boolean;
+  rsiLength: number;
+  stochLength: number;
+  kSmoothing: number;
+  dSmoothing: number;
+}
+
 export interface WidgetSnapshot {
   ts: number;
   dayKey: string;
   equity: number | null;
   todayPnl: number | null;
   bots: WidgetBot[];
+  /** Off when notifications are off in Settings. Alerts only: the background job never pauses or resumes. */
+  stochAlert?: BackgroundStochAlert;
 }
 
 interface GridWatchNativePlugin {
@@ -62,6 +77,7 @@ interface GridWatchNativePlugin {
   hasCredentials(): Promise<{ value: boolean }>;
   writeSnapshot(o: { json: string }): Promise<void>;
   refreshNow(): Promise<void>;
+  showNotification(o: { title: string; body: string; tag: string }): Promise<void>;
 }
 
 const Native = registerPlugin<GridWatchNativePlugin>('GridWatchNative');
@@ -80,4 +96,10 @@ export async function forgetBackgroundKey(): Promise<void> {
 export async function writeWidgetSnapshot(s: WidgetSnapshot): Promise<void> {
   if (!isNative()) return;
   await Native.writeSnapshot({ json: JSON.stringify(s) });
+}
+
+/** Android system notification (the WebView has no Notification API). Never pauses or resumes. */
+export async function nativeNotify(title: string, body: string, tag: string): Promise<void> {
+  if (!isNative()) return;
+  await Native.showNotification({ title, body, tag });
 }

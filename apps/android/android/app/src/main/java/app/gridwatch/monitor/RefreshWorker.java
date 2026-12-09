@@ -120,5 +120,11 @@ public class RefreshWorker extends Worker {
         if (rebase) snap.baseDate = today;
         snap.refreshedAt = now;
         snap.save(ctx);
+        // Stoch RSI alerts (notify only). A failure here never stops the widget refresh.
+        try {
+            StochAlertWatcher.run(ctx, snap, client);
+        } catch (Exception ignored) {
+            // Try again next time.
+        }
     }
 }

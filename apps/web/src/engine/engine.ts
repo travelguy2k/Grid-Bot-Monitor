@@ -48,6 +48,7 @@ import { db, kvGet, kvSet } from '../platform/db';
 import {
   forgetBackgroundKey,
   isNative,
+  nativeNotify,
   nativeTransport,
   shareKeyWithBackground,
   writeWidgetSnapshot,
@@ -743,6 +744,14 @@ export class Engine {
       equity: s.equityNow,
       todayPnl: s.equityNow !== null && s.equityDayStart !== null ? s.equityNow - s.equityDayStart : null,
       bots,
+      stochAlert: {
+        ...s.settings.stochAlert,
+        enabled: s.settings.stochAlert.enabled && s.settings.notifications,
+        rsiLength: s.settings.stoch.rsiLength,
+        stochLength: s.settings.stoch.stochLength,
+        kSmoothing: s.settings.stoch.kSmoothing,
+        dSmoothing: s.settings.stoch.dSmoothing,
+      },
     };
     writeWidgetSnapshot(snap).catch(() => undefined);
   }
@@ -1274,12 +1283,10 @@ export class Engine {
     this.store.set((s) => ({ alerts: [rec, ...s.alerts].slice(0, 1_000) }));
     void (async () => (await db()).put('alerts', rec))();
     this.activity('alert', symbol, title);
-    if (
-      this.store.get().settings.notifications &&
-      'Notification' in window &&
-      Notification.permission === 'granted' &&
-      document.visibilityState !== 'visible'
-    ) {
+    if (!this.store.get().settings.notifications || document.visibilityState === 'visible') return;
+    if (isNative()) {
+      nativeNotify(title, body, `${type}:${symbol ?? ''}`).catch(() => undefined);
+    } else if ('Notification' in window && Notification.permission === 'granted') {
       new Notification(title, { body, tag: `${type}:${symbol ?? ''}` });
     }
   }

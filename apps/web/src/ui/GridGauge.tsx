@@ -58,13 +58,27 @@ function polar(cx: number, cy: number, r: number, deg: number): [number, number]
   return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
 }
 
-/** Grey at 50, shading steadily greener toward 0 and redder toward 100 (fully saturated at the ends). */
+/**
+ * Muted green/red for most of the range, then brighter and more saturated over the last 30% toward
+ * a peak (t = 1). base is the neutral colour at t = 0.
+ */
+export function rampColor(side: 'up' | 'down', t: number, base = 'var(--text-muted)'): string {
+  const x = Math.max(0, Math.min(1, t));
+  const VIVID_FROM = 0.7;
+  if (x <= VIVID_FROM) {
+    const pct = Math.round((100 * x) / VIVID_FROM);
+    return pct <= 0 ? base : `color-mix(in srgb, var(--${side}) ${pct}%, ${base})`;
+  }
+  const pct = Math.round((100 * (x - VIVID_FROM)) / (1 - VIVID_FROM));
+  return `color-mix(in srgb, var(--${side}-vivid) ${pct}%, var(--${side}))`;
+}
+
+/** Grey at 50, greener toward 0 and redder toward 100, vivid near the ends. */
 export function stochArcColor(k: number | null): string {
   if (k === null) return 'var(--text-faint)';
   const d = Math.max(-1, Math.min(1, (k - 50) / 50));
   if (Math.abs(d) < 0.02) return 'var(--text-muted)';
-  const t = Math.round(100 * Math.abs(d));
-  return `color-mix(in srgb, ${d > 0 ? 'var(--down)' : 'var(--up)'} ${t}%, var(--text-muted))`;
+  return rampColor(d > 0 ? 'down' : 'up', Math.abs(d));
 }
 
 /** Within `level` of 0 or 100 (Settings, default 10; 0 = off) the Stoch RSI arc pulses with a glow. */
@@ -172,9 +186,9 @@ export function GridGauge(p: GridGaugeProps) {
   // Needle colour: neutral at the centre, greener toward the buy level, redder toward the sell level.
   const leanPct = Math.round(Math.min(1, Math.abs(m.lean)) * 100);
   const needleColor =
-    m.lean < 0
-      ? `color-mix(in srgb, var(--up) ${leanPct}%, var(--text))`
-      : `color-mix(in srgb, var(--down) ${leanPct}%, var(--text))`;
+    rampColor(m.lean < 0 ? 'up' : 'down', leanPct / 100, 'var(--text)');
+  // Ring band: clear at the middle, fading in to vivid green / red toward the buy / sell line.
+  const bandColor = rampColor(m.lean < 0 ? 'up' : 'down', leanPct / 100, 'transparent');
   const span = m.windowEnd - m.windowStart;
   const ratioOf = (pr: number) => (gridCoordinate(p.grid, pr) - m.windowStart) / span;
   const angleOf = (r: number) => START + SWEEP * Math.min(1, Math.max(0, r));
@@ -349,11 +363,8 @@ export function GridGauge(p: GridGaugeProps) {
     const v = p.macdValue;
     const mid = START + SWEEP / 2;
     const to = v === null ? mid : mid + (SWEEP / 2) * v;
-    const t = v === null ? 0 : Math.round(35 + 65 * Math.abs(v));
     const color =
-      v === null
-        ? 'var(--text-faint)'
-        : `color-mix(in srgb, ${v >= 0 ? 'var(--up)' : 'var(--down)'} ${t}%, var(--text-muted))`;
+      v === null ? 'var(--text-faint)' : rampColor(v >= 0 ? 'up' : 'down', 0.35 + 0.65 * Math.abs(v));
     const [tx1, ty1] = polar(cx, cy, rM - sw, mid);
     const [tx2, ty2] = polar(cx, cy, rM + sw, mid);
     macdArc = (
@@ -412,10 +423,6 @@ export function GridGauge(p: GridGaugeProps) {
   // Price pointer on the outer ring (replaces the old centre needle so the inner rings stay clear).
   const pIn = polar(cx, cy, R - stroke / 2 - (full ? 5 : 3), needleAngle);
   const pOut = polar(cx, cy, R + stroke / 2 + (full ? 4 : 3), needleAngle);
-  const headTip = polar(cx, cy, R - stroke / 2 - (full ? 6 : 4), needleAngle);
-  const headL = polar(cx, cy, R - stroke / 2 - (full ? 15 : 10), needleAngle - (full ? 3.2 : 4.5));
-  const headR = polar(cx, cy, R - stroke / 2 - (full ? 15 : 10), needleAngle + (full ? 3.2 : 4.5));
-  const pHead = `M${headTip[0]},${headTip[1]} L${headL[0]},${headL[1]} L${headR[0]},${headR[1]} Z`;
   const ghost =
     m.ghostNeedle !== null
       ? ([
@@ -510,16 +517,16 @@ export function GridGauge(p: GridGaugeProps) {
         <path
           d={arc(cx, cy, R, bandFrom, bandTo)}
           fill="none"
-          stroke={needleColor}
-          strokeOpacity="0.45"
+          stroke={bandColor}
+          strokeOpacity="0.6"
           strokeWidth={stroke}
           filter="url(#glow)"
         />
         <path
           d={arc(cx, cy, R, bandFrom, bandTo)}
           fill="none"
-          stroke={needleColor}
-          strokeOpacity="0.35"
+          stroke={bandColor}
+          strokeOpacity="0.8"
           strokeWidth={stroke}
         />
         {ticks}
@@ -653,8 +660,7 @@ export function GridGauge(p: GridGaugeProps) {
             strokeDasharray="2 2"
           />
         )}
-        {/* price pointer: a short bar across the outer ring with an arrowhead pointing at it from inside.
-            Tinted green toward the buy level and red toward the sell level. */}
+        {/* price pointer: a short bar across the outer ring. Tinted green toward the buy level and red toward the sell level. */}
         <g className={m.pinned ? 'shake' : ''} data-testid="price-pointer">
           <line
             x1={pIn[0]}
@@ -665,7 +671,6 @@ export function GridGauge(p: GridGaugeProps) {
             strokeWidth={full ? 4 : 3}
             strokeLinecap="round"
           />
-          <path d={pHead} fill={needleColor} />
         </g>
         {p.paused && (
           <text

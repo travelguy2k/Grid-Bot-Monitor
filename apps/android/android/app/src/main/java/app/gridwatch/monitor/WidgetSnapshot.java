@@ -49,6 +49,8 @@ public final class WidgetSnapshot {
     /** Local date the background job last reset the day's baseline. */
     public String baseDate;
     public final List<Bot> bots = new ArrayList<>();
+    /** Stoch RSI alert rule the app wrote (null = none). Alerts only, never pause or resume. */
+    public JSONObject stochAlert;
 
     static Double optD(JSONObject o, String k) {
         if (o == null || !o.has(k) || o.isNull(k)) return null;
@@ -67,6 +69,7 @@ public final class WidgetSnapshot {
             s.todayPnl = optD(j, "todayPnl");
             s.refreshedAt = j.optLong("refreshedAt", 0);
             s.baseDate = j.optString("baseDate", "");
+            s.stochAlert = j.optJSONObject("stochAlert");
             JSONArray arr = j.optJSONArray("bots");
             if (arr != null) {
                 for (int i = 0; i < arr.length(); i++) {
@@ -138,6 +141,7 @@ public final class WidgetSnapshot {
                 arr.put(o);
             }
             j.put("bots", arr);
+            if (stochAlert != null) j.put("stochAlert", stochAlert);
             return j.toString();
         } catch (JSONException e) {
             return "{}";

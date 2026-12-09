@@ -31,7 +31,8 @@ public final class PionexReadClient {
         "/api/v1/bot/orders",
         "/api/v1/bot/orders/futuresGrid/order",
         "/api/v1/bot/orders/spotGrid/order",
-        "/api/v1/market/tickers"
+        "/api/v1/market/tickers",
+        "/api/v1/market/klines"
     )));
 
     public static final class PionexException extends IOException {
@@ -130,6 +131,29 @@ public final class PionexReadClient {
         JSONArray t = get("/api/v1/market/tickers", q, false).optJSONArray("tickers");
         if (t == null || t.length() == 0) return null;
         return num(t.optJSONObject(0).opt("close"));
+    }
+
+    /**
+     * Public candles, oldest first: each is {openTime, close}. Pionex returns newest first and caps
+     * limit at 500. The newest candle is still forming; the caller keeps closed ones only.
+     */
+    public List<double[]> klines(String symbol, String interval, int limit) throws IOException {
+        Map<String, String> q = new HashMap<>();
+        q.put("symbol", symbol);
+        q.put("interval", interval);
+        q.put("limit", String.valueOf(Math.min(500, Math.max(1, limit))));
+        JSONArray k = get("/api/v1/market/klines", q, false).optJSONArray("klines");
+        List<double[]> out = new ArrayList<>();
+        if (k == null) return out;
+        for (int i = 0; i < k.length(); i++) {
+            JSONObject o = k.optJSONObject(i);
+            if (o == null) continue;
+            Double t = num(o.opt("time"));
+            Double c = num(o.opt("close"));
+            if (t != null && c != null) out.add(new double[] {t, c});
+        }
+        out.sort((a, b) -> Double.compare(a[0], b[0]));
+        return out;
     }
 
     /** Running and paused bots (not cancelled), with their grid and profit. */

@@ -3,9 +3,15 @@ export function fmtNum(n: number | null | undefined, digits = 2): string {
   return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
+/** Prices of 10,000 and up (BTC) show whole dollars: the cents add nothing there. */
+export function priceDigits(n: number, precision: number): number {
+  return Math.abs(n) >= 10_000 ? 0 : precision;
+}
+
 export function fmtPrice(n: number | null | undefined, precision: number): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return '—';
-  return n.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision });
+  const d = priceDigits(n, precision);
+  return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
 export function fmtSigned(n: number | null | undefined, digits = 2, suffix = ''): string {

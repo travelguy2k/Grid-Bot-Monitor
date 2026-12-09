@@ -38,6 +38,8 @@ dependencies {
     implementation "androidx.work:work-runtime:2.10.1"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    // Real org.json for JVM unit tests (the Android one is a stub there).
+    testImplementation "org.json:json:20240303"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
 }

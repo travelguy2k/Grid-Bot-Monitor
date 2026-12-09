@@ -19,6 +19,8 @@ public final class GaugeRenderer {
 
     static final int UP = Color.rgb(0x16, 0xc7, 0x84);
     static final int DOWN = Color.rgb(0xea, 0x39, 0x43);
+    static final int UP_VIVID = Color.rgb(0x00, 0xff, 0x8c);
+    static final int DOWN_VIVID = Color.rgb(0xff, 0x1a, 0x3c);
     static final int TEXT = Color.rgb(0xe6, 0xe8, 0xee);
     static final int MUTED = Color.rgb(0x8a, 0x90, 0xa2);
     static final int TRACK = Color.rgb(0x26, 0x2b, 0x36);
@@ -53,7 +55,9 @@ public final class GaugeRenderer {
     }
 
     static String fmtPrice(double p, int precision) {
-        return String.format(Locale.US, "%." + Math.max(0, Math.min(8, precision)) + "f", p);
+        // 10,000 and up (BTC): whole dollars, same as the app.
+        int d = Math.abs(p) >= 10_000 ? 0 : Math.max(0, Math.min(8, precision));
+        return String.format(Locale.US, "%." + d + "f", p);
     }
 
     static int mix(int a, int b, double t) {
@@ -104,9 +108,11 @@ public final class GaugeRenderer {
         int tint = lean < 0 ? mix(TEXT, UP, -lean) : mix(TEXT, DOWN, lean);
         float angle = (float) (180 + 180 * ratio);
 
-        // Tinted stretch: pointer → nearer line.
-        arc.setColor(tint);
-        arc.setAlpha(150);
+        // Stretch pointer → nearer line: clear at the middle, fading in to vivid green / red at the ends.
+        double t = Math.abs(lean);
+        int band = t <= 0.7 ? (lean < 0 ? UP : DOWN) : mix(lean < 0 ? UP : DOWN, lean < 0 ? UP_VIVID : DOWN_VIVID, (t - 0.7) / 0.3);
+        arc.setColor(band);
+        arc.setAlpha((int) Math.round(230 * Math.min(1, t / 0.7)));
         if (ratio >= 0.5) c.drawArc(oval, angle, 360 - angle, false, arc);
         else c.drawArc(oval, 180, angle - 180, false, arc);
 

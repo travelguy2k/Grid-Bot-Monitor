@@ -59,6 +59,20 @@ public class GridWatchNativePlugin extends Plugin {
         call.resolve();
     }
 
+    /** Local notification from the app (alerts only; nothing here pauses or resumes). */
+    @PluginMethod
+    public void showNotification(PluginCall call) {
+        String title = call.getString("title");
+        String body = call.getString("body", "");
+        String tag = call.getString("tag", "gridwatch");
+        if (title == null || title.isEmpty()) {
+            call.reject("Missing title");
+            return;
+        }
+        Notifier.show(getContext(), title, body, tag);
+        call.resolve();
+    }
+
     @PluginMethod
     public void refreshNow(PluginCall call) {
         RefreshWorker.runNow(getContext());
