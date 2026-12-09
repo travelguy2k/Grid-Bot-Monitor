@@ -81,6 +81,12 @@ function StatRow() {
   const cells: { k: string; label: string; value: string; tone?: 'up' | 'down' | 'muted'; dim?: boolean }[] =
     [
       {
+        k: 'profit_today',
+        label: 'Grid $ today',
+        value: t.profit === null ? '—' : `${t.profit < 0 ? '−' : '+'}$${fmtNum(Math.abs(t.profit), 2)}`,
+        tone: toneOf(t.profit),
+      },
+      {
         k: 'apr_today',
         label: 'APR today',
         value: t.apr === null ? '—' : `${fmtNum(t.apr, 0)}%`,
@@ -92,11 +98,11 @@ function StatRow() {
     ];
   return (
     <div className="@container" data-testid="stat-row">
-      <div className="grid grid-cols-2 gap-2 @min-[320px]:grid-cols-4">
+      <div className="grid grid-cols-3 gap-1.5 @min-[340px]:grid-cols-5">
         {cells.map((c) => (
           <button
             key={c.k}
-            className="card min-h-[60px] px-2.5 py-2 text-left"
+            className="card min-h-[60px] px-2 py-2 text-left"
             onClick={() => engine.open({ kind: 'stat', botId: null, stat: c.k })}
           >
             <div className="label leading-tight">{c.label}</div>
