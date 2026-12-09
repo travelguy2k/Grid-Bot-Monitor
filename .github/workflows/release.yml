@@ -46,7 +46,7 @@ jobs:
           pnpm --filter @gridwatch/android exec cap sync android
       - name: Unit tests
         working-directory: apps/android/android
-        run: ./gradlew --no-daemon testReleaseUnitTest
+        run: ./gradlew --no-daemon testDebugUnitTest
       - name: Build signed APK
         working-directory: apps/android/android
         env:
