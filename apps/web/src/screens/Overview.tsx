@@ -116,25 +116,6 @@ function StatRow() {
       ],
     },
     {
-      k: 'grids_today',
-      label: 'Grids today',
-      value: t.grids === null ? '—' : String(t.grids),
-      tip: [
-        'Grids today',
-        'How many grid pairs completed today. Each one is a buy and a sell one grid apart, and earns one grid of profit.',
-      ],
-    },
-    {
-      k: 'funding_today',
-      label: 'Funding',
-      value: fmtSigned(t.funding, 2),
-      tone: toneOf(t.funding),
-      tip: [
-        'Funding',
-        'Futures funding fees paid (−) or received (+) today. Charged every few hours while a futures position is open, even when the bot is paused.',
-      ],
-    },
-    {
       k: 'bots',
       label: paused ? `${paused} paused` : 'Running',
       value: `${running}/${views.length}`,
@@ -143,7 +124,7 @@ function StatRow() {
   ];
   return (
     <div className="@container" data-testid="stat-row">
-      <div className="grid grid-cols-3 gap-1.5 @min-[340px]:grid-cols-5">
+      <div className="grid grid-cols-3 gap-1.5">
         {cells.map((c) => (
           <button
             key={c.k}
