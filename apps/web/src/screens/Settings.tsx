@@ -238,6 +238,23 @@ export function Settings() {
 
       <Card className="p-4">
         <Label>Stats</Label>
+        <div className="mt-2" data-testid="coin-margin-units">
+          <div className="mb-1 text-[13px] text-muted">Coin-margined bots: show amounts in</div>
+          <Segmented
+            size="sm"
+            value={s.coinMarginUnits}
+            onChange={(coinMarginUnits) => set({ coinMarginUnits })}
+            label="Coin-margined bot amounts"
+            options={[
+              { value: 'coin', label: 'Coin (like Pionex)' },
+              { value: 'usdt', label: 'USDT' },
+            ]}
+          />
+          <p className="mt-1 text-[12px] text-faint">
+            USDT and coin-margined bots are detected one by one, so you can run both. Totals on the Overview
+            are always in USDT.
+          </p>
+        </div>
         <div className="mt-2">
           <Segmented
             size="sm"

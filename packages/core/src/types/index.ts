@@ -46,7 +46,11 @@ export type BotStatus =
   | 'canceled'
   | 'unknown';
 
-export type GridMode = 'arithmetic' | 'geometric';
+/**
+ * 'inverse': a coin-margined grid shown in USDT per coin. Pionex spaces its lines evenly in
+ * coin-per-USDT (the contract's own price), so in USDT they are evenly spaced in 1/price.
+ */
+export type GridMode = 'arithmetic' | 'geometric' | 'inverse';
 export type Trend = 'long' | 'short' | 'no_trend';
 
 export interface GridParams {
@@ -74,6 +78,14 @@ export interface FuturesGridDetail extends BotSummary {
   grid: GridParams;
   trend: Trend;
   leverage: number;
+  /**
+   * Coin-margined grids (Pionex's USDT_XRP_PERP contract, margin in XRP). The mapper turns them the
+   * right way up so they read like Pionex's app: symbol XRP_USDT_PERP, prices in USDT per XRP, a long
+   * shown as long. Investment, profit, funding, margin and uPnL stay in marginCoin (XRP).
+   */
+  coinMargined: boolean;
+  /** Currency of investment / profit / PnL amounts: USDT, or the coin for coin-margined grids. */
+  marginCoin: string;
   investment: number;
   position: number;
   entryPrice: number | null;

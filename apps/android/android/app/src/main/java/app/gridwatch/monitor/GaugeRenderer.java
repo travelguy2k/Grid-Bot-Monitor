@@ -36,6 +36,23 @@ public final class GaugeRenderer {
         return (price - lower) / ((upper - lower) / rows);
     }
 
+    /** Coin-margined grid shown in USDT per coin: lines are even in 1/price (see core grid/levels.ts). */
+    static double invCoordinate(double lower, double upper, int rows, double price) {
+        double hi = 1 / lower;
+        double lo = 1 / upper;
+        return (hi - 1 / price) * rows / (hi - lo);
+    }
+
+    static double invLevel(double lower, double upper, int rows, int i) {
+        double hi = 1 / lower;
+        double lo = 1 / upper;
+        return 1 / (hi - (hi - lo) * i / rows);
+    }
+
+    static double lvl(WidgetSnapshot.Bot b, boolean geo, boolean inv, int i) {
+        return inv ? invLevel(b.lower, b.upper, b.rows, i) : level(b.lower, b.upper, b.rows, geo, i);
+    }
+
     static double level(double lower, double upper, int rows, boolean geometric, int i) {
         if (geometric && lower > 0) return lower * Math.pow(upper / lower, (double) i / rows);
         return lower + i * (upper - lower) / rows;
@@ -97,13 +114,14 @@ public final class GaugeRenderer {
             return bmp;
         }
         boolean geo = "geometric".equals(b.gridMode);
-        double coord = coordinate(b.lower, b.upper, b.rows, geo, b.price);
+        boolean inv = "inverse".equals(b.gridMode);
+        double coord = inv ? invCoordinate(b.lower, b.upper, b.rows, b.price) : coordinate(b.lower, b.upper, b.rows, geo, b.price);
         int centreLine = (int) Math.max(1, Math.min(Math.max(1, b.rows - 1), Math.round(coord)));
         int start = centreLine - 1;
         double ratio = Math.max(0, Math.min(1, (coord - start) / 2.0));
-        double buy = level(b.lower, b.upper, b.rows, geo, start);
-        double current = level(b.lower, b.upper, b.rows, geo, centreLine);
-        double sell = level(b.lower, b.upper, b.rows, geo, start + 2);
+        double buy = lvl(b, geo, inv, start);
+        double current = lvl(b, geo, inv, centreLine);
+        double sell = lvl(b, geo, inv, start + 2);
         double lean = ratio * 2 - 1;
         int tint = lean < 0 ? mix(TEXT, UP, -lean) : mix(TEXT, DOWN, lean);
         float angle = (float) (180 + 180 * ratio);

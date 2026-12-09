@@ -707,6 +707,8 @@ export class Engine {
     this.patchBot(id, {
       detail,
       mark,
+      // No trade feed for this market (e.g. coin-margined): show the mark price.
+      ...(!this.livePrice.has(detail.symbol) && mark ? { price: mark } : {}),
       today,
       pausedAt,
       pauseRecord,
@@ -771,7 +773,16 @@ export class Engine {
     if (s.order.some((id) => s.bots[id]!.detail.kind === 'spot_grid' && !s.bots[id]!.price)) return;
     for (const id of s.order) {
       const d = s.bots[id]!.detail;
-      if (d.kind === 'futures_grid')
+      if (d.kind === 'futures_grid' && d.coinMargined) {
+        // Amounts are in the coin: value = (margin balance + uPnL) × USDT per coin.
+        // (Pionex's margin balance already holds investment, extra margin and realized profit.)
+        const px = s.bots[id]!.mark ?? s.bots[id]!.price;
+        if (!px) return;
+        const coin =
+          (d.marginBalance ?? d.investment + (d.gridProfit ?? 0) + (d.totalFundingFee ?? 0)) +
+          (d.unrealizedPnl ?? 0);
+        total += coin * px;
+      } else if (d.kind === 'futures_grid')
         total += d.investment + (d.gridProfit ?? 0) + (d.unrealizedPnl ?? 0) + (d.totalFundingFee ?? 0);
       else if (d.kind === 'spot_grid') {
         const p = s.bots[id]!.price;
@@ -904,8 +915,12 @@ export class Engine {
     if (v.detail.kind === 'spot_grid') return 'Pionex has no API pause for Spot Grid bots.';
     if (v.detail.kind !== 'futures_grid')
       return 'Cross-margin and copy bots are view-only in the Pionex API.';
+    if (v.detail.coinMargined)
+      return 'Coin-margined bots are view only in GridWatch for now: pause and resume them in Pionex.';
     if (s.caps?.botControl === 'no') return 'Add bot-control permission to enable pause/resume.';
-    if (s.caps?.botControl !== 'yes') return 'Checking key permissions…';
+    if (!s.caps) return 'Checking key permissions…';
+    if (s.caps.botControl !== 'yes')
+      return 'View only: pause and resume need a Pionex key with Bot trading permission. Your current key can only read.';
     if (s.connection !== 'live') return 'Controls are off while price data is stale.';
     if (!v.price || Date.now() - (this.livePrice.get(v.detail.symbol)?.ts ?? 0) > 30_000)
       return 'Waiting for live prices.';
@@ -1385,6 +1400,8 @@ async function settle(p: Promise<ControlResult>): Promise<ControlResult> {
 }
 
 export function short(symbol: string): string {
+  const cm = /^USDT?_([A-Z0-9]+)_PERP$/.exec(symbol); // coin-margined, e.g. USDT_XRP_PERP
+  if (cm) return cm[1]!;
   return symbol.replace(/_USDT(_PERP)?$/, '').replace(/_PERP$/, '');
 }
 

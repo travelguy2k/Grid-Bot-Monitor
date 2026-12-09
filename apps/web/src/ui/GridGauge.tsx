@@ -185,8 +185,7 @@ export function GridGauge(p: GridGaugeProps) {
   const m = gaugeModel(p.grid, price, p.price15mAgo, p.prevPrice, p.velocityPct, p.thresholdPct, start);
   // Needle colour: neutral at the centre, greener toward the buy level, redder toward the sell level.
   const leanPct = Math.round(Math.min(1, Math.abs(m.lean)) * 100);
-  const needleColor =
-    rampColor(m.lean < 0 ? 'up' : 'down', leanPct / 100, 'var(--text)');
+  const needleColor = rampColor(m.lean < 0 ? 'up' : 'down', leanPct / 100, 'var(--text)');
   // Ring band: clear at the middle, fading in to vivid green / red toward the buy / sell line.
   const bandColor = rampColor(m.lean < 0 ? 'up' : 'down', leanPct / 100, 'transparent');
   const span = m.windowEnd - m.windowStart;

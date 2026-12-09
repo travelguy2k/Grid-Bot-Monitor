@@ -63,8 +63,17 @@ export function mapKind(raw: string): BotKind | null {
   return (KINDS as readonly string[]).includes(raw) ? (raw as BotKind) : null;
 }
 
-/** Pionex writes futures bases as `XRP.PERP`; market data uses `XRP_USDT_PERP`. */
+/** Coin-margined futures grids come as base `USDT.PERP`, quote `XRP`. */
+export function isCoinMarginedPair(base: string): boolean {
+  return /^USDT?(\.PERP)?$/i.test(base);
+}
+
+/**
+ * Pionex writes futures bases as `XRP.PERP`; market data uses `XRP_USDT_PERP`. Coin-margined grids
+ * (base `USDT.PERP`, quote `XRP`) use the same XRP_USDT_PERP market, the way Pionex's app shows them.
+ */
 export function marketSymbol(kind: BotKind, base: string, quote: string): string {
+  if (kind !== 'spot_grid' && isCoinMarginedPair(base)) return `${quote}_USDT_PERP`;
   const coin = base.replace(/\.PERP$/i, '');
   const futures = kind !== 'spot_grid' || /\.PERP$/i.test(base);
   return futures ? `${coin}_${quote}_PERP` : `${coin}_${quote}`;
@@ -112,39 +121,82 @@ export function mapFuturesGrid(
   const base = str(r.base);
   const quote = str(r.quote);
   const rawStatus = str(d.status) || str(r.status);
-  const position = num0(d.position);
-  const entry = num(d.positionOpenPrice);
-  const signedPos = trend(d.trend) === 'short' && position > 0 ? -position : position;
-  const unrealized = markPrice !== null && entry !== null ? signedPos * (markPrice - entry) : null;
   const funding = num(d.totalFundingFee) ?? num(d.fundingFeePayment);
   const status = mapStatus(rawStatus);
+  const rawTrend = trend(d.trend);
+  // Coin-margined: base "USDT.PERP", quote "XRP", cateType FUTURE_GRID_COIN_MARGINED, investCoin XRP.
+  const coinMargined =
+    str(d.cateType) === 'FUTURE_GRID_COIN_MARGINED' ||
+    /coin_margin/.test(str(d.uiExtraData)) ||
+    isCoinMarginedPair(base);
+  const marginCoin = coinMargined ? str(d.investCoin) || quote : quote;
+  // Pionex sends liquidationPrice "0" when it has none: use its estimate on the losing side.
+  const liqEst =
+    rawTrend === 'short' ? num(d.estimateLiquidationPriceUp) : num(d.estimateLiquidationPriceDown);
+  const liqC = num(d.liquidationPrice) || (liqEst && liqEst > 0 ? liqEst : null);
+
+  // The contract's own numbers (coin per USDT for coin-margined grids).
+  const position = num0(d.position);
+  const entryC = num(d.positionOpenPrice);
+  const signedPos = rawTrend === 'short' && position > 0 ? -position : position;
+  // markPrice is always USDT per coin (from the XRP_USDT_PERP market); the contract price is its inverse.
+  const markC = markPrice === null ? null : coinMargined ? (markPrice > 0 ? 1 / markPrice : null) : markPrice;
+  const unrealized = markC !== null && entryC !== null ? signedPos * (markC - entryC) : null;
+
+  // Shown the way Pionex's app shows it: USDT per coin, and a short on USDT/XRP is a long on XRP.
+  const inv = (x: number | null): number | null => (x === null || x === 0 ? null : coinMargined ? 1 / x : x);
+  const top = num0(d.top);
+  const bottom = num0(d.bottom);
+  const mode = gridMode(d.gridType);
+  const grid = coinMargined
+    ? {
+        upper: bottom > 0 ? 1 / bottom : 0,
+        lower: top > 0 ? 1 / top : 0,
+        rows: num0(d.row),
+        mode: mode === 'geometric' ? mode : ('inverse' as const),
+      }
+    : { upper: top, lower: bottom, rows: num0(d.row), mode };
+  const shownTrend: Trend = coinMargined
+    ? rawTrend === 'short'
+      ? 'long'
+      : rawTrend === 'long'
+        ? 'short'
+        : rawTrend
+    : rawTrend;
+  const up = inv(num(d.triggerResumePriceUp) || null);
+  const down = inv(num(d.triggerResumePriceDown) || null);
   return {
     id: botId,
     kind: 'futures_grid',
     symbol: marketSymbol('futures_grid', base, quote),
-    base: base.replace(/\.PERP$/i, ''),
-    quote,
+    base: coinMargined ? quote : base.replace(/\.PERP$/i, ''),
+    quote: coinMargined ? 'USDT' : quote,
     status,
     rawStatus,
     createdAt: num0(r.createTime),
-    grid: { upper: num0(d.top), lower: num0(d.bottom), rows: num0(d.row), mode: gridMode(d.gridType) },
-    trend: trend(d.trend),
+    grid,
+    trend: shownTrend,
     leverage: num0(d.leverage),
+    coinMargined,
+    marginCoin,
     investment: num0(d.quoteInvestment),
-    position: signedPos,
-    entryPrice: entry,
-    liquidationPrice: num(d.liquidationPrice),
+    // Contract size (USDT for coin-margined), signed so that + is long in the shown direction.
+    position: coinMargined ? -signedPos : signedPos,
+    entryPrice: inv(entryC),
+    liquidationPrice: inv(liqC),
     gridProfit: num(d.gridProfit),
     completedGrids: num(d.exchangeOrderPairedCount),
     totalFee: num(d.totalFee),
     totalFundingFee: funding,
     unrealizedPnl: unrealized,
     marginBalance: num(d.marginBalance),
-    pausePrice: num(d.pausePrice) || null,
-    resumeTriggers: { up: num(d.triggerResumePriceUp) || null, down: num(d.triggerResumePriceDown) || null },
+    pausePrice: inv(num(d.pausePrice) || null),
+    // Coin-margined up/down swap when turned the right way up.
+    resumeTriggers: coinMargined ? { up: down, down: up } : { up, down },
     tpSlActiveWhilePaused: { tp: d.stopProfitEnabled !== false, sl: d.stopLossEnabled !== false },
     // Cross-margin variants (cateType FULLY_HEDGING) and copy sub-bots are refused by pauseCheck; the UI shows its reason.
-    controllable: canControl,
+    // Coin-margined grids stay view-only until their (inverted) trigger prices are supported.
+    controllable: canControl && !coinMargined,
   };
 }
 

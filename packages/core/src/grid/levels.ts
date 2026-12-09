@@ -11,12 +11,22 @@ export function gridLevels(g: GridParams): number[] {
 /** Price of level i (0 = lower, rows = upper). Allows i outside the range for extrapolation. */
 export function levelAt(g: GridParams, i: number): number {
   if (g.mode === 'geometric') return g.lower * Math.pow(g.upper / g.lower, i / g.rows);
+  if (g.mode === 'inverse') {
+    const hi = 1 / g.lower;
+    const lo = 1 / g.upper;
+    return 1 / (hi - ((hi - lo) * i) / g.rows);
+  }
   return g.lower + ((g.upper - g.lower) * i) / g.rows;
 }
 
 /** Continuous grid coordinate: 0 at lower, rows at upper; integer part = block, fraction = position in block. */
 export function gridCoordinate(g: GridParams, price: number): number {
   if (g.mode === 'geometric') return (g.rows * Math.log(price / g.lower)) / Math.log(g.upper / g.lower);
+  if (g.mode === 'inverse') {
+    const hi = 1 / g.lower;
+    const lo = 1 / g.upper;
+    return ((hi - 1 / price) * g.rows) / (hi - lo);
+  }
   return ((price - g.lower) * g.rows) / (g.upper - g.lower);
 }
 

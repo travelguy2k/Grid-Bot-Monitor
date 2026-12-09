@@ -190,7 +190,7 @@ function GaugeCluster() {
               <div className="relative flex items-center justify-between px-1">
                 <span className="text-[14px] font-semibold">{short(d.symbol)}</span>
                 <span className="text-[11px] text-muted">
-                  {d.grid.rows} grids · {d.grid.mode}
+                  {d.grid.rows} grids · {d.grid.mode === 'inverse' ? 'coin-M' : d.grid.mode}
                 </span>
               </div>
               <div className="relative -mx-3 -mb-3 px-3 pt-1 pb-3">

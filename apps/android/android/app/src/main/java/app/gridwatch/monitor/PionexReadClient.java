@@ -56,6 +56,7 @@ public final class PionexReadClient {
         public double upper;
         public int rows;
         public String gridMode;
+        public boolean coinMargined;
     }
 
     private final String key;
@@ -195,6 +196,14 @@ public final class PionexReadClient {
             b.lower = bottom == null ? 0 : bottom;
             b.rows = row == null ? 0 : row.intValue();
             b.gridMode = "geometric".equals(data.optString("gridType")) ? "geometric" : "arithmetic";
+            if (b.coinMargined) {
+                // Contract prices are XRP per USDT: show USDT per XRP like Pionex's app (see core mappers.ts).
+                double up = b.lower > 0 ? 1 / b.lower : 0;
+                double lo = b.upper > 0 ? 1 / b.upper : 0;
+                b.upper = up;
+                b.lower = lo;
+                if (!"geometric".equals(b.gridMode)) b.gridMode = "inverse";
+            }
         }
         return out;
     }
@@ -212,11 +221,19 @@ public final class PionexReadClient {
         b.id = r.optString("buOrderId");
         b.kind = kind;
         b.symbol = marketSymbol(kind, r.optString("base"), r.optString("quote"));
+        b.coinMargined = !"spot_grid".equals(kind) && coinMargined(r.optString("base"));
         b.status = mapStatus(raw);
         return b;
     }
 
+    /** Coin-margined futures grids come as base "USDT.PERP", quote "XRP". */
+    static boolean coinMargined(String base) {
+        return base.toUpperCase().matches("USDT?(\\.PERP)?");
+    }
+
     static String marketSymbol(String kind, String base, String quote) {
+        // Coin-margined grids use the XRP_USDT_PERP market, the way Pionex's app shows them.
+        if (!"spot_grid".equals(kind) && coinMargined(base)) return quote + "_USDT_PERP";
         boolean perp = base.toUpperCase().endsWith(".PERP");
         String coin = perp ? base.substring(0, base.length() - 5) : base;
         boolean futures = !"spot_grid".equals(kind) || perp;

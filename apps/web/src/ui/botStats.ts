@@ -10,6 +10,7 @@ import {
 import type { BotView } from '../engine/engine';
 import { engine, TIMEZONE } from '../engine/engine';
 import type { Settings } from '../engine/settings';
+import { fmtNum, fmtSigned, fmtUsd } from './format';
 
 export interface BotToday {
   grids: number | null;
@@ -22,20 +23,57 @@ export interface BotToday {
   tokens: number | null;
 }
 
+/** Coin-margined futures grid: amounts are in the coin (XRP); prices are shown in USDT per coin. */
+export function isCoinMargined(v: BotView): boolean {
+  return v.detail.kind === 'futures_grid' && v.detail.coinMargined;
+}
+
+/** A bot amount in USDT (coin-margined amounts are in the coin: times the USDT-per-coin price). */
+export function toUsd(v: BotView, amount: number | null): number | null {
+  if (amount === null) return null;
+  if (!isCoinMargined(v)) return amount;
+  const px = v.mark ?? v.price;
+  return px ? amount * px : null;
+}
+
+/**
+ * A bot amount (investment, profit, PnL, funding) in its own currency. Coin-margined bots show
+ * "637.95 XRP" or, with Settings → Coin-margined bots → USDT, "$518.52". signed adds +/−.
+ */
+export function fmtBotAmount(
+  v: BotView,
+  amount: number | null,
+  opts: { digits?: number; signed?: boolean } = {},
+): string {
+  const digits = opts.digits ?? 2;
+  if (amount === null || !Number.isFinite(amount)) return '—';
+  const coinM = isCoinMargined(v);
+  const inCoin = coinM && engine.store.get().settings.coinMarginUnits === 'coin';
+  const n = coinM && !inCoin ? toUsd(v, amount) : amount;
+  if (n === null) return '—';
+  if (inCoin) {
+    const coin = (v.detail as { marginCoin: string }).marginCoin;
+    return `${opts.signed ? fmtSigned(n, digits) : fmtNum(n, digits)} ${coin}`;
+  }
+  return opts.signed ? fmtSigned(n, digits) : fmtUsd(n, digits);
+}
+
 export function botToday(v: BotView, settings: Settings, now = Date.now()): BotToday {
   const d = v.detail;
-  const investment = 'investment' in d ? d.investment : 0;
+  const investment = toUsd(v, 'investment' in d ? d.investment : 0) ?? 0;
   const row = v.today;
   if (!row)
     return { grids: null, profit: null, funding: null, apr: null, aprEarly: true, investment, tokens: null };
-  const profit = profitToday(row);
+  const coinProfit = profitToday(row);
+  const profit = toUsd(v, coinProfit) ?? 0;
   const apr = todayApr(profit, investment, now - startOfDay(now, settings.dayBoundary, TIMEZONE));
   const px = row.avgPrice ?? v.price;
   return {
-    tokens: px ? profit / px : null,
+    // Coin-margined grids earn the coin itself.
+    tokens: isCoinMargined(v) ? coinProfit : px ? profit / px : null,
     grids: gridsToday(row),
     profit,
-    funding: fundingToday(row),
+    funding: toUsd(v, fundingToday(row)),
     apr: apr.value,
     aprEarly: apr.earlyEstimate,
     investment,
@@ -68,7 +106,7 @@ export function liqDistancePct(v: BotView): number | null {
 export function kindLabel(v: BotView): string {
   const d = v.detail;
   if (d.kind === 'futures_grid')
-    return `Futures grid · ${d.trend === 'long' ? 'Long' : d.trend === 'short' ? 'Short' : 'Neutral'} ${d.leverage}×`;
+    return `${d.coinMargined ? `Coin-margined futures grid (${d.marginCoin}) · ` : 'Futures grid · '}${d.trend === 'long' ? 'Long' : d.trend === 'short' ? 'Short' : 'Neutral'} ${d.leverage}×`;
   if (d.kind === 'spot_grid') return 'Spot grid';
   if (d.kind === 'future_hedge_grid') return 'Cross-margin grid · view only';
   return 'Copy bot · view only';
@@ -78,7 +116,7 @@ export function kindLabel(v: BotView): string {
 export function kindShort(v: BotView): string {
   const d = v.detail;
   if (d.kind === 'futures_grid')
-    return `${d.trend === 'long' ? 'Long' : d.trend === 'short' ? 'Short' : 'Neutral'} ${d.leverage}×`;
+    return `${d.trend === 'long' ? 'Long' : d.trend === 'short' ? 'Short' : 'Neutral'} ${d.leverage}×${d.coinMargined ? ' · Coin-M' : ''}`;
   if (d.kind === 'spot_grid') return 'Spot';
   return 'View only';
 }

@@ -49,6 +49,8 @@ export interface Settings {
   showStoch: boolean;
   /** Show the ⓘ tips next to labels. */
   showTips: boolean;
+  /** Coin-margined bots: show their amounts in the coin (as Pionex does) or converted to USDT. */
+  coinMarginUnits: 'coin' | 'usdt';
   perCardStoch: Record<string, boolean>;
   stoch: StochRsiSettings;
   stochPerSymbol: Record<string, Partial<StochRsiSettings>>;
@@ -87,6 +89,7 @@ export const DEFAULT_SETTINGS: Settings = {
   perCardGauge: {},
   showStoch: true,
   showTips: true,
+  coinMarginUnits: 'coin',
   perCardStoch: {},
   stoch: { ...DEFAULT_STOCH_RSI },
   stochPerSymbol: {},

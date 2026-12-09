@@ -6,7 +6,15 @@ import { IndicatorBackdrop } from '../ui/IndicatorBackdrop';
 import { PausedCounter } from '../ui/PausedCounter';
 import { Tip } from '../ui/Tip';
 import { StochChips } from '../ui/StochChips';
-import { botToday, kindLabel, kindShort, liqDistancePct, macdGaugeValue, statusTone } from '../ui/botStats';
+import {
+  botToday,
+  fmtBotAmount,
+  kindLabel,
+  kindShort,
+  liqDistancePct,
+  macdGaugeValue,
+  statusTone,
+} from '../ui/botStats';
 import { fmtTokens, fmtDuration, fmtNum, fmtPrice, fmtSigned, fmtUsd, toneClass, toneOf } from '../ui/format';
 import { BoltIcon, Card, HoldButton, LiveNum, PauseIcon, Pill, PlayIcon } from '../ui/primitives';
 
@@ -263,7 +271,9 @@ export function BotCard({ id }: { id: string }) {
                 className="flex min-h-[32px] items-center gap-1 justify-self-start"
                 onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'tokens_today' })}
               >
-                <span className="text-faint">{d.base}</span>
+                <span className="text-faint">
+                  {d.kind === 'futures_grid' && d.coinMargined ? d.marginCoin : d.base}
+                </span>
                 <span className={`num font-medium ${toneClass[toneOf(today.tokens)]}`}>
                   {fmtTokens(today.tokens)}
                 </span>
@@ -276,7 +286,7 @@ export function BotCard({ id }: { id: string }) {
                 <span className="flex min-h-[32px] items-center gap-1 justify-self-center">
                   <span className="text-faint">uPnL</span>
                   <span className={`num font-medium ${toneClass[toneOf(d.unrealizedPnl)]}`}>
-                    {fmtSigned(d.unrealizedPnl, 2)}
+                    {fmtBotAmount(v, d.unrealizedPnl, { signed: true })}
                   </span>
                   <Tip
                     title={'uPnL'}

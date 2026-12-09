@@ -15,7 +15,7 @@ import { useStore } from '../engine/store';
 import { verifyPassphrase } from '../engine/vault';
 import { PriceChart } from '../ui/PriceChart';
 import { StochChips } from '../ui/StochChips';
-import { botToday, kindLabel, liqDistancePct } from '../ui/botStats';
+import { botToday, fmtBotAmount, kindLabel, liqDistancePct } from '../ui/botStats';
 import { fmtDateTime, fmtDuration, fmtNum, fmtPrice, fmtSigned, fmtUsd } from '../ui/format';
 import {
   BoltIcon,
@@ -552,14 +552,14 @@ function DetailSheet({ botId }: { botId: string }) {
                 label="Range"
                 value={`${fmtPrice(d.grid.lower, prec)} – ${fmtPrice(d.grid.upper, prec)}`}
               />
-              <Row label="Grids" value={`${d.grid.rows} · ${d.grid.mode}`} />
+              <Row label="Grids" value={`${d.grid.rows} · ${d.grid.mode === 'inverse' ? 'arithmetic (coin-margined)' : d.grid.mode}`} />
             </>
           )}
-          {'investment' in d && <Row label="Investment" value={fmtUsd(d.investment)} />}
+          {'investment' in d && <Row label="Investment" value={fmtBotAmount(v, d.investment)} />}
           {'gridProfit' in d && (
             <Row
               label="Grid profit (lifetime)"
-              value={fmtUsd(d.gridProfit)}
+              value={fmtBotAmount(v, d.gridProfit)}
               tone={d.gridProfit && d.gridProfit > 0 ? 'up' : 'muted'}
             />
           )}
@@ -579,7 +579,7 @@ function DetailSheet({ botId }: { botId: string }) {
             <Row label="Mark" value={fmtPrice(v.mark, prec)} />
             <Row
               label="Unrealized PnL"
-              value={fmtSigned(d.unrealizedPnl)}
+              value={fmtBotAmount(v, d.unrealizedPnl, { signed: true })}
               tone={d.unrealizedPnl && d.unrealizedPnl < 0 ? 'down' : 'up'}
             />
             <Row
@@ -592,7 +592,7 @@ function DetailSheet({ botId }: { botId: string }) {
               value={v.fundingRate === null ? '—' : `${fmtSigned(v.fundingRate * 100, 4, '%')}`}
             />
             <Row label="Next funding" value={v.nextFundingTime ? fmtDateTime(v.nextFundingTime) : '—'} />
-            <Row label="Funding (lifetime)" value={fmtSigned(d.totalFundingFee)} />
+            <Row label="Funding (lifetime)" value={fmtBotAmount(v, d.totalFundingFee, { signed: true })} />
           </div>
         )}
         <div>
