@@ -171,11 +171,12 @@ export interface PriceTrigger {
   antiWick: AntiWick;
 }
 
+/** `level` on the OB/OS kinds overrides the default overbought (80) / oversold (20) line. */
 export type StochCondition =
-  | { kind: 'k_cross_up_out_of_os' }
-  | { kind: 'k_cross_down_out_of_ob' }
-  | { kind: 'kd_bull_cross_in_os' }
-  | { kind: 'kd_bear_cross_in_ob' }
+  | { kind: 'k_cross_up_out_of_os'; level?: number }
+  | { kind: 'k_cross_down_out_of_ob'; level?: number }
+  | { kind: 'kd_bull_cross_in_os'; level?: number }
+  | { kind: 'kd_bear_cross_in_ob'; level?: number }
   | { kind: 'k_level'; op: '>=' | '<='; level: number };
 
 export interface StochTriggerConfig {

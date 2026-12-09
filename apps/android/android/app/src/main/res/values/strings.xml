@@ -4,6 +4,6 @@
     <string name="title_activity_main">GridWatch</string>
     <string name="package_name">app.gridwatch.monitor</string>
     <string name="custom_url_scheme">app.gridwatch.monitor</string>
-    <string name="widget_large_desc">Equity, today's profit, a mini gauge and your bots</string>
-    <string name="widget_small_desc">Equity, today's profit and bot status</string>
+    <string name="widget_large_desc">Equity, today\'s profit, a mini gauge and your bots</string>
+    <string name="widget_small_desc">Equity, today\'s profit and bot status</string>
 </resources>

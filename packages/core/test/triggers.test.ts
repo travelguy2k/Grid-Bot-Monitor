@@ -7,6 +7,7 @@ import {
   TriggerValidationError,
   backInRangePreset,
   crossedDuringGap,
+  describeCondition,
   describeLevels,
   distancePct,
   evaluatePlan,
@@ -178,6 +179,25 @@ describe('Stoch RSI resume conditions', () => {
     );
     t.observe(obs('15m', 85, 0));
     expect(t.observe(obs('15m', 78, 1))).toBe(true);
+  });
+
+  it('custom overbought line (90): 85 → 78 does not count, 92 → 88 does', () => {
+    const t = new StochConditionTracker(
+      {
+        timeframes: ['15m'],
+        required: 1,
+        condition: { kind: 'k_cross_down_out_of_ob', level: 90 },
+        evaluate: 'candle_close',
+      },
+      lv,
+    );
+    t.observe(obs('15m', 85, 0));
+    expect(t.observe(obs('15m', 78, 1))).toBe(false);
+    t.observe(obs('15m', 92, 2));
+    expect(t.observe(obs('15m', 88, 3))).toBe(true);
+    expect(describeCondition({ kind: 'k_cross_down_out_of_ob', level: 90 })).toBe(
+      'Stoch RSI ▼ out of OB (90)',
+    );
   });
 
   it('bullish %K/%D cross in oversold and bearish in overbought', () => {
