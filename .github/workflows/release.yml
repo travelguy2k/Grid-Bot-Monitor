@@ -1,10 +1,11 @@
 name: Release
 
-# Push a tag like v0.1.0 to build a signed APK and publish it on the repo's Releases page,
-# with the notes in docs/releases/<tag>.md.
+# Push a tag like v0.1.0, or a branch named release/v0.1.0, to build a signed APK and publish it
+# on the repo's Releases page (tag v0.1.0 on that commit), with the notes in docs/releases/<version>.md.
 on:
   push:
     tags: ['v*']
+    branches: ['release/v*']
 
 permissions:
   contents: write
@@ -15,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Version from the tag or branch name
+        run: echo "VERSION=${GITHUB_REF_NAME#release/}" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -48,20 +51,20 @@ jobs:
         working-directory: apps/android/android
         env:
           GRIDWATCH_KEYSTORE_PASSWORD: ${{ secrets.GRIDWATCH_KEYSTORE_PASSWORD }}
-          GRIDWATCH_VERSION_NAME: ${{ github.ref_name }}
+          GRIDWATCH_VERSION_NAME: ${{ env.VERSION }}
         run: |
           # Minutes since 2026-01-01: always rises, across test builds and releases.
           export GRIDWATCH_VERSION_CODE=$(( ($(date +%s) - 1767225600) / 60 ))
           ./gradlew --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/GridWatch-${GITHUB_REF_NAME}.apk"
-          sha256sum "$RUNNER_TEMP/GridWatch-${GITHUB_REF_NAME}.apk" | sed "s#$RUNNER_TEMP/##" > "$RUNNER_TEMP/GridWatch-${GITHUB_REF_NAME}.apk.sha256"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/GridWatch-${VERSION}.apk"
+          sha256sum "$RUNNER_TEMP/GridWatch-${VERSION}.apk" | sed "s#$RUNNER_TEMP/##" > "$RUNNER_TEMP/GridWatch-${VERSION}.apk.sha256"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="docs/releases/${GITHUB_REF_NAME}.md"
+          NOTES="docs/releases/${VERSION}.md"
           [ -f "$NOTES" ] || NOTES=/dev/null
-          gh release create "$GITHUB_REF_NAME" \
-            "$RUNNER_TEMP/GridWatch-${GITHUB_REF_NAME}.apk" \
-            "$RUNNER_TEMP/GridWatch-${GITHUB_REF_NAME}.apk.sha256" \
-            --title "GridWatch ${GITHUB_REF_NAME}" --notes-file "$NOTES" --prerelease
+          gh release create "$VERSION" \
+            "$RUNNER_TEMP/GridWatch-${VERSION}.apk" \
+            "$RUNNER_TEMP/GridWatch-${VERSION}.apk.sha256" \
+            --target "$GITHUB_SHA" --title "GridWatch ${VERSION}" --notes-file "$NOTES" --prerelease
