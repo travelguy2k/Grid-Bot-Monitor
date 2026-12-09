@@ -76,6 +76,7 @@ interface GridWatchNativePlugin {
   clearCredentials(): Promise<void>;
   hasCredentials(): Promise<{ value: boolean }>;
   loadCredentials(): Promise<{ key?: string; secret?: string }>;
+  confirmIdentity(o: { reason: string }): Promise<{ result: 'ok' | 'cancel' | 'unavailable' }>;
   writeSnapshot(o: { json: string }): Promise<void>;
   refreshNow(): Promise<void>;
   showNotification(o: { title: string; body: string; tag: string }): Promise<void>;
@@ -87,6 +88,16 @@ const Native = registerPlugin<GridWatchNativePlugin>('GridWatchNative');
 export async function shareKeyWithBackground(key: string, secret: string): Promise<void> {
   if (!isNative()) return;
   await Native.saveCredentials({ key, secret });
+}
+
+/** Fingerprint, face or screen lock (phone app). 'unavailable' in a browser or with no screen lock. */
+export async function confirmIdentity(reason: string): Promise<'ok' | 'cancel' | 'unavailable'> {
+  if (!isNative()) return 'unavailable';
+  try {
+    return (await Native.confirmIdentity({ reason })).result;
+  } catch {
+    return 'unavailable';
+  }
 }
 
 /** The key kept in the Android Keystore (null in a browser or before the first setup). */

@@ -1,5 +1,9 @@
 package app.gridwatch.monitor;
 
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.FragmentActivity;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -49,6 +53,49 @@ public class GridWatchNativePlugin extends Plugin {
             r.put("key", creds[0]);
             r.put("secret", creds[1]);
         }
+        call.resolve(r);
+    }
+
+    /**
+     * Fingerprint, face or the phone's screen lock before pause / resume. Resolves
+     * {result: "ok" | "cancel" | "unavailable"}; the app falls back to the passphrase.
+     */
+    @PluginMethod
+    public void confirmIdentity(PluginCall call) {
+        String reason = call.getString("reason", "Confirm it's you");
+        int auth = BiometricManager.Authenticators.BIOMETRIC_WEAK
+            | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+        if (BiometricManager.from(getContext()).canAuthenticate(auth) != BiometricManager.BIOMETRIC_SUCCESS
+            || !(getActivity() instanceof FragmentActivity)) {
+            resolveIdentity(call, "unavailable");
+            return;
+        }
+        FragmentActivity act = (FragmentActivity) getActivity();
+        act.runOnUiThread(() -> {
+            BiometricPrompt prompt = new BiometricPrompt(act, ContextCompat.getMainExecutor(act),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        resolveIdentity(call, "ok");
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int code, CharSequence msg) {
+                        resolveIdentity(call, "cancel");
+                    }
+                });
+            BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                .setTitle("GridWatch")
+                .setSubtitle(reason)
+                .setAllowedAuthenticators(auth)
+                .build();
+            prompt.authenticate(info);
+        });
+    }
+
+    private static void resolveIdentity(PluginCall call, String result) {
+        JSObject r = new JSObject();
+        r.put("result", result);
         call.resolve(r);
     }
 

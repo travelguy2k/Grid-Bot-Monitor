@@ -47,6 +47,7 @@ import { webSigner, newId } from '../platform/crypto';
 import { db, kvGet, kvSet } from '../platform/db';
 import {
   forgetBackgroundKey,
+  confirmIdentity,
   isNative,
   loadSavedKey,
   nativeNotify,
@@ -1218,7 +1219,15 @@ export class Engine {
       return;
     }
     this.pendingStepUp = action;
-    this.open({ kind: 'step_up', reason });
+    if (!isNative()) {
+      this.open({ kind: 'step_up', reason });
+      return;
+    }
+    // Phone app: fingerprint / face / screen lock first; the passphrase sheet only as a fallback.
+    void confirmIdentity(reason).then((r) => {
+      if (r === 'ok') this.completeStepUp(true);
+      else if (this.pendingStepUp === action) this.open({ kind: 'step_up', reason });
+    });
   }
 
   completeStepUp(ok: boolean): void {
