@@ -48,6 +48,7 @@ import { db, kvGet, kvSet } from '../platform/db';
 import {
   forgetBackgroundKey,
   isNative,
+  loadSavedKey,
   nativeNotify,
   nativeTransport,
   shareKeyWithBackground,
@@ -55,6 +56,7 @@ import {
   type WidgetSnapshot,
 } from '../platform/native';
 import { relayTransport } from '../platform/transport';
+import { dataCheckText, recordingTransport } from './dataCheck';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
 
@@ -206,7 +208,10 @@ export class Engine {
     applyTheme(settings.theme);
     const mode = await kvGet<'mock' | 'relay'>('mode');
     const profile = await kvGet<{ label: string }>('profile');
+    // The phone app keeps the key in the Android Keystore: open straight to your bots.
+    const stored = mode === 'mock' ? null : await loadSavedKey().catch(() => null);
     if (mode === 'mock') await this.startMock();
+    else if (stored) await this.startRelay(stored.key, stored.secret, profile?.label ?? 'Pionex');
     else if (mode === 'relay' && profile)
       this.store.set({ phase: 'locked', mode: 'relay', profileLabel: profile.label });
     else this.store.set({ phase: 'onboarding' });
@@ -228,7 +233,9 @@ export class Engine {
     await kvSet('mode', 'relay');
     this.store.set({ mode: 'relay', phase: 'ready', profileLabel: label });
     // In the Android/Mac app requests go straight to Pionex; in a browser they need the personal relay.
-    const transport = isNative() ? nativeTransport() : relayTransport(this.store.get().settings.relayUrl);
+    const transport = recordingTransport(
+      isNative() ? nativeTransport() : relayTransport(this.store.get().settings.relayUrl),
+    );
     await this.connect(transport, { key: apiKey, secret });
     // Let the background check and home-screen widget read bots while the app is closed (read-only GETs).
     shareKeyWithBackground(apiKey, secret).catch(() => undefined);
@@ -801,6 +808,7 @@ export class Engine {
     if (s.toast && Date.now() > s.toast.until) this.store.set({ toast: null });
     if (
       s.mode === 'relay' &&
+      !isNative() &&
       s.settings.autoLockMinutes > 0 &&
       Date.now() - lastInteraction > s.settings.autoLockMinutes * 60_000
     )
@@ -1221,6 +1229,26 @@ export class Engine {
       this.grantStepUp();
       a?.();
     }
+  }
+
+  /** What the app made of the data, next to Pionex's raw replies, for the Settings "Data check". */
+  dataCheck(): string {
+    const s = this.store.get();
+    return dataCheckText({
+      version: 1,
+      equityNow: s.equityNow,
+      equityDayStart: s.equityDayStart,
+      balanceUsdt: s.balanceUsdt,
+      bots: s.order.map((id) => {
+        const v = s.bots[id]!;
+        return {
+          detail: { ...v.detail, id: '(hidden)' },
+          price: v.price,
+          mark: v.mark,
+          today: v.today && { ...v.today, botId: '(hidden)' },
+        };
+      }),
+    });
   }
 
   async signOut(): Promise<void> {

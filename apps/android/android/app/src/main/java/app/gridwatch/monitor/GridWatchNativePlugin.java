@@ -40,6 +40,18 @@ public class GridWatchNativePlugin extends Plugin {
         call.resolve();
     }
 
+    /** The key saved in the Android Keystore, so the app opens without asking for it again. */
+    @PluginMethod
+    public void loadCredentials(PluginCall call) {
+        String[] creds = KeyVault.load(getContext());
+        JSObject r = new JSObject();
+        if (creds != null) {
+            r.put("key", creds[0]);
+            r.put("secret", creds[1]);
+        }
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void hasCredentials(PluginCall call) {
         JSObject r = new JSObject();

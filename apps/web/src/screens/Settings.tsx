@@ -5,6 +5,7 @@ import type { Settings as S } from '../engine/settings';
 import { useStore } from '../engine/store';
 import { exportBackup, importBackup } from '../engine/vault';
 import { wipeAll } from '../platform/db';
+import { isNative } from '../platform/native';
 import { Button, Card, Label, Segmented, Toggle } from '../ui/primitives';
 import { WidgetMockups } from '../widgets/WidgetMockups';
 
@@ -17,6 +18,8 @@ export function Settings() {
   const [msg, setMsg] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [check, setCheck] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   return (
     <div className="space-y-3" data-testid="settings">
       <Card className="p-4">
@@ -27,10 +30,12 @@ export function Settings() {
             <div className="text-[12px] text-muted">
               {mode === 'mock'
                 ? 'Demo data. Nothing leaves this device.'
-                : 'Requests are signed here and sent to Pionex through your own relay.'}
+                : isNative()
+                  ? "Key saved in this phone's secure storage. Requests are signed here and go straight to Pionex."
+                  : 'Requests are signed here and sent to Pionex through your own relay.'}
             </div>
           </div>
-          {mode === 'relay' && (
+          {mode === 'relay' && !isNative() && (
             <Button tone="ghost" onClick={() => engine.lock()}>
               Lock
             </Button>
@@ -252,7 +257,7 @@ export function Settings() {
         />
       </Card>
 
-      {mode === 'relay' && (
+      {mode === 'relay' && !isNative() && (
         <Card className="p-4">
           <Label>Security</Label>
           <div className="mt-2 mb-2">
@@ -277,6 +282,42 @@ export function Settings() {
               className="num mt-1 h-11 w-full rounded-xl border border-border-strong bg-surface-2 px-3 text-[13px] text-text"
             />
           </label>
+        </Card>
+      )}
+
+      {mode === 'relay' && (
+        <Card className="p-4" data-testid="data-check">
+          <Label>Data check</Label>
+          <p className="mt-1 text-[12px] text-muted">
+            If a number looks wrong, copy this and send it to whoever helps you with GridWatch. It holds what
+            Pionex sent and what the app made of it: amounts and prices, but no key and no account ids. The
+            app never sends it anywhere by itself.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <Button className="flex-1" onClick={() => setCheck(engine.dataCheck())}>
+              {check ? 'Refresh' : 'Show'}
+            </Button>
+            {check && (
+              <Button
+                tone="accent"
+                className="flex-1"
+                onClick={() => {
+                  void navigator.clipboard.writeText(check).then(() => setCopied(true));
+                  setTimeout(() => setCopied(false), 2_000);
+                }}
+              >
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+            )}
+          </div>
+          {check && (
+            <textarea
+              readOnly
+              value={check}
+              aria-label="Data check"
+              className="num mt-2 h-48 w-full rounded-xl border border-border-strong bg-surface-2 p-2 text-[11px]"
+            />
+          )}
         </Card>
       )}
 

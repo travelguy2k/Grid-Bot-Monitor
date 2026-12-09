@@ -75,6 +75,7 @@ interface GridWatchNativePlugin {
   saveCredentials(o: { key: string; secret: string }): Promise<void>;
   clearCredentials(): Promise<void>;
   hasCredentials(): Promise<{ value: boolean }>;
+  loadCredentials(): Promise<{ key?: string; secret?: string }>;
   writeSnapshot(o: { json: string }): Promise<void>;
   refreshNow(): Promise<void>;
   showNotification(o: { title: string; body: string; tag: string }): Promise<void>;
@@ -86,6 +87,13 @@ const Native = registerPlugin<GridWatchNativePlugin>('GridWatchNative');
 export async function shareKeyWithBackground(key: string, secret: string): Promise<void> {
   if (!isNative()) return;
   await Native.saveCredentials({ key, secret });
+}
+
+/** The key kept in the Android Keystore (null in a browser or before the first setup). */
+export async function loadSavedKey(): Promise<{ key: string; secret: string } | null> {
+  if (!isNative()) return null;
+  const r = await Native.loadCredentials();
+  return r.key && r.secret ? { key: r.key, secret: r.secret } : null;
 }
 
 export async function forgetBackgroundKey(): Promise<void> {
