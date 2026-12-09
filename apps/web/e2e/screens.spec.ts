@@ -79,6 +79,15 @@ test('a short tap never pauses', async ({ page }) => {
   await expect(page.getByTestId('bot-card-XRP').getByText('Running')).toBeVisible();
 });
 
+test('tapping a Stoch chip switches the gauge arc timeframe', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page, 'dark');
+  const chip = page.getByTestId('stoch-chip-15m').first();
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('stoch-arc').first()).toHaveAttribute('aria-label', /15m/);
+});
+
 test('widget previews', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openDemo(page);

@@ -367,11 +367,17 @@ export function BotCard({ id }: { id: string }) {
             <div className="flex min-w-0 flex-1 flex-col">
               {rowStoch && (left || right) && (
                 <div className="mb-0.5 flex items-center justify-center text-[10px] leading-none text-faint">
-                  Stoch RSI
+                  <button
+                    type="button"
+                    className="-my-[11px] min-h-[32px] py-[11px] underline decoration-dotted underline-offset-2"
+                    onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'stoch' })}
+                  >
+                    Stoch RSI
+                  </button>
                   <Tip
                     title={'Stoch RSI'}
                     text={
-                      'Momentum per timeframe (0–100). Above 80 (red) is overbought, below 20 (green) oversold. ✕ means %K just crossed %D. Tap a chip for details.'
+                      'Momentum per timeframe (0–100). Above 80 (red) is overbought, below 20 (green) oversold. ✕ means %K just crossed %D. Tap a chip to show that timeframe on the gauge arc (outlined); tap "Stoch RSI" for details.'
                     }
                     className="-my-1"
                   />
@@ -384,6 +390,11 @@ export function BotCard({ id }: { id: string }) {
                   stoch={v.stoch}
                   nextClose={v.nextClose}
                   onTap={() => engine.open({ kind: 'stat', botId: id, stat: 'stoch' })}
+                  onSelect={
+                    showGauge && settings.gaugeStochArc
+                      ? (tf) => void engine.updateSettings({ gaugeStochArcTf: tf })
+                      : undefined
+                  }
                 />
               )}
             </div>
