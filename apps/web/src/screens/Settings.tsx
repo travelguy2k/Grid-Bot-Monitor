@@ -93,7 +93,7 @@ export function Settings() {
           checked={s.gaugeStochArc}
           onChange={(gaugeStochArc) => set({ gaugeStochArc })}
           label="Stoch RSI arc inside the gauge"
-          hint="0 at the left end, 100 at the right. Green below 15, red above 85."
+          hint="0 at the left end, 100 at the right. Greener toward 0, redder toward 100."
         />
         <Toggle
           checked={s.gaugeMacdArc}
@@ -112,6 +112,22 @@ export function Settings() {
               { value: '5m', label: '5m' },
               { value: '15m', label: '15m' },
               { value: '1h', label: '1h' },
+            ]}
+          />
+        </div>
+        <div className="mb-3" data-testid="stoch-glow-setting">
+          <div className="mb-1 text-[13px] text-muted">Glow the arc when Stoch RSI is near the ends</div>
+          <Segmented
+            size="sm"
+            value={String(s.stochGlowLevel)}
+            onChange={(v) => set({ stochGlowLevel: Number(v) })}
+            label="Stoch RSI glow level"
+            options={[
+              { value: '0', label: 'Off' },
+              { value: '5', label: '<5 / >95' },
+              { value: '10', label: '<10 / >90' },
+              { value: '15', label: '<15 / >85' },
+              { value: '20', label: '<20 / >80' },
             ]}
           />
         </div>

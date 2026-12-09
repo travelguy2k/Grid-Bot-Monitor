@@ -1,6 +1,8 @@
 import { engine, short } from '../engine/engine';
 import { useStore } from '../engine/store';
 import { fmtDateTime } from '../ui/format';
+import type { StochAlertRule } from '@gridwatch/core';
+import { TipHeading } from '../ui/InfoTip';
 import { Card, Label, Toggle } from '../ui/primitives';
 
 const TYPE_ICON: Record<string, string> = {
@@ -51,6 +53,113 @@ function NumberField({
   );
 }
 
+function Stepper({
+  label,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (n: number) => void;
+}) {
+  return (
+    <div className="flex min-h-[48px] items-center justify-between gap-3">
+      <span className="text-[14px]">{label}</span>
+      <span className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-label={`${label} down 5`}
+          disabled={value <= min}
+          onClick={() => onChange(Math.max(min, value - 5))}
+          className="h-10 w-10 rounded-full border border-border-strong text-[18px] disabled:opacity-30"
+        >
+          −
+        </button>
+        <span className="num w-10 text-center text-[16px] font-semibold">{value}</span>
+        <button
+          type="button"
+          aria-label={`${label} up 5`}
+          disabled={value >= max}
+          onClick={() => onChange(Math.min(max, value + 5))}
+          className="h-10 w-10 rounded-full border border-border-strong text-[18px] disabled:opacity-30"
+        >
+          +
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** Stoch RSI overbought / oversold alerts. Alerts only: GridWatch never acts on them. */
+function StochAlertCard() {
+  const rule = useStore(engine.store, (s) => s.settings.stochAlert);
+  const set = (p: Partial<StochAlertRule>) => void engine.updateSettings({ stochAlert: { ...rule, ...p } });
+  const tfs: ('5m' | '15m' | '1h')[] = ['5m', '15m', '1h'];
+  return (
+    <Card className="p-4" data-testid="stoch-alert-card">
+      <TipHeading label="Stoch RSI alerts">
+        Get a notification when Stoch RSI %K moves into overbought (at or above the upper level) or oversold
+        (at or below the lower level) on the timeframes you pick. Checked when each candle closes, so a brief
+        spike doesn't count, and once per move into a zone. GridWatch never pauses or resumes on these: you
+        decide in Pionex.
+      </TipHeading>
+      <Toggle checked={rule.enabled} onChange={(enabled) => set({ enabled })} label="Alert me" />
+      {rule.enabled && (
+        <>
+          <div className="mt-1 flex gap-1.5" role="group" aria-label="Alert timeframes">
+            {tfs.map((tf) => {
+              const on = rule.timeframes.includes(tf);
+              return (
+                <button
+                  key={tf}
+                  aria-pressed={on}
+                  onClick={() =>
+                    set({
+                      timeframes: on ? rule.timeframes.filter((x) => x !== tf) : [...rule.timeframes, tf],
+                    })
+                  }
+                  className={`min-h-[40px] flex-1 rounded-full border text-[13px] ${on ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong text-muted'}`}
+                >
+                  {tf}
+                </button>
+              );
+            })}
+          </div>
+          <Stepper
+            label="Overbought at"
+            value={rule.overbought}
+            min={55}
+            max={95}
+            onChange={(overbought) => set({ overbought })}
+          />
+          <Stepper
+            label="Oversold at"
+            value={rule.oversold}
+            min={5}
+            max={45}
+            onChange={(oversold) => set({ oversold })}
+          />
+          {rule.timeframes.length > 1 && (
+            <Toggle
+              checked={rule.requireAll}
+              onChange={(requireAll) => set({ requireAll })}
+              label="Only when all agree"
+              hint="One alert when every chosen timeframe is overbought (or oversold) at the same time. Off: an alert per timeframe."
+            />
+          )}
+          {rule.timeframes.length === 0 && (
+            <p className="text-[12px] text-down">Pick at least one timeframe.</p>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
 export function Alerts() {
   const alerts = useStore(engine.store, (s) => s.alerts);
   const settings = useStore(engine.store, (s) => s.settings);
@@ -94,6 +203,7 @@ export function Alerts() {
           Alerts never pause a bot by themselves. Repeats of the same alert are held back for 15–30 minutes.
         </p>
       </Card>
+      <StochAlertCard />
       <Card className="p-4">
         <Label>Recent alerts</Label>
         {!alerts.length && (

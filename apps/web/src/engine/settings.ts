@@ -1,3 +1,4 @@
+import { DEFAULT_STOCH_ALERT, type StochAlertRule } from '@gridwatch/core';
 import {
   DEFAULTS,
   DEFAULT_QUICK_PAUSE,
@@ -39,6 +40,8 @@ export interface Settings {
   /** Stoch RSI %K as a second arc inside the grid gauge: 0 at the left end, 100 at the right. */
   gaugeStochArc: boolean;
   gaugeStochArcTf: '5m' | '15m' | '1h';
+  /** Glow the Stoch RSI arc when %K is below this or above 100 minus this. 0 = off. */
+  stochGlowLevel: number;
   /** MACD histogram as an inner arc, centred at the top: right/green when positive, left/red when negative. */
   gaugeMacdArc: boolean;
   gaugeStochRings: boolean;
@@ -67,6 +70,8 @@ export interface Settings {
   pushEnabled: boolean;
   pushUrl: string;
   notifications: boolean;
+  /** Stoch RSI overbought / oversold alerts (alerts only, never pause or resume). */
+  stochAlert: StochAlertRule;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -76,6 +81,7 @@ export const DEFAULT_SETTINGS: Settings = {
   indicatorBackdrop: { stoch: false, macd: false, bollinger: false, timeframe: '5m' },
   gaugeStochArc: true,
   gaugeStochArcTf: '5m',
+  stochGlowLevel: 10,
   gaugeMacdArc: true,
   gaugeStochRings: true,
   perCardGauge: {},
@@ -118,4 +124,5 @@ export const DEFAULT_SETTINGS: Settings = {
   pushEnabled: false,
   pushUrl: '',
   notifications: false,
+  stochAlert: { ...DEFAULT_STOCH_ALERT },
 };

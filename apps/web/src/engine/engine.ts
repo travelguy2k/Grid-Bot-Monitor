@@ -35,6 +35,13 @@ import {
   type Transport,
 } from '@gridwatch/core';
 import { PauseLedger, type PauseRecord } from './pauseLedger';
+import {
+  EMPTY_STOCH_ALERT_STATE,
+  checkStochAlert,
+  describeStochAlert,
+  type StochAlertReadings,
+  type StochAlertState,
+} from '@gridwatch/core';
 import { MockClock, MockPionex } from '@gridwatch/core/mock';
 import { webSigner, newId } from '../platform/crypto';
 import { db, kvGet, kvSet } from '../platform/db';
@@ -182,6 +189,8 @@ export class Engine {
   private candles = new Map<string, Record<Timeframe, CandleBuilder>>();
   private livePrice = new Map<string, { price: number; ts: number }>();
   private ledger = new PauseLedger();
+  /** Stoch RSI alert state per market symbol. */
+  private stochAlertState = new Map<string, StochAlertState>();
   private dedupe = new AlertDeduper();
   private lastWatchedAt = Date.now();
   private plansStore: Record<string, { plan: ResumePlan; pausedAt: number }> = {};
@@ -482,6 +491,21 @@ export class Engine {
       builders[tf].tick(now);
       readings[tf] = readStochRsi(builders[tf].series, s.stochMode, cfg);
       nextClose[tf] = builders[tf].msUntilClose(now);
+    }
+    // Stoch RSI alerts: closed candles only, once per zone entry.
+    const rule = s.stochAlert;
+    if (rule?.enabled) {
+      const closed: StochAlertReadings = {};
+      for (const tf of rule.timeframes) {
+        const r = readStochRsi(builders[tf].series, 'closed', cfg);
+        closed[tf] = r ? { k: r.k, openTime: r.openTime } : null;
+      }
+      const res = checkStochAlert(rule, closed, this.stochAlertState.get(sym) ?? EMPTY_STOCH_ALERT_STATE);
+      this.stochAlertState.set(sym, res.state);
+      for (const e of res.events) {
+        const msg = describeStochAlert(short(sym), e);
+        this.raise('stoch_rsi', sym, msg.title, msg.body, `${e.zone}|${e.timeframes.join('/')}`);
+      }
     }
     // Feed device-side Stoch RSI resume conditions.
     const st = this.store.get();

@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { showTip, useTipsOn } from './Tip';
+import { engine } from '../engine/engine';
+import { useStore } from '../engine/store';
 import {
   dialWindow,
   gaugeModel,
@@ -55,18 +58,21 @@ function polar(cx: number, cy: number, r: number, deg: number): [number, number]
   return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
 }
 
-/** Neutral 15–85; below 15 shades to green and above 85 to red, fully saturated at 0 / 100. */
+/** Grey at 50, shading steadily greener toward 0 and redder toward 100 (fully saturated at the ends). */
 export function stochArcColor(k: number | null): string {
   if (k === null) return 'var(--text-faint)';
-  if (k > 85) {
-    const t = Math.round(35 + 65 * ((k - 85) / 15));
-    return `color-mix(in srgb, var(--down) ${t}%, var(--text-muted))`;
-  }
-  if (k < 15) {
-    const t = Math.round(35 + 65 * ((15 - k) / 15));
-    return `color-mix(in srgb, var(--up) ${t}%, var(--text-muted))`;
-  }
-  return 'var(--text-muted)';
+  const d = Math.max(-1, Math.min(1, (k - 50) / 50));
+  if (Math.abs(d) < 0.02) return 'var(--text-muted)';
+  const t = Math.round(100 * Math.abs(d));
+  return `color-mix(in srgb, ${d > 0 ? 'var(--down)' : 'var(--up)'} ${t}%, var(--text-muted))`;
+}
+
+/** Within `level` of 0 or 100 (Settings, default 10; 0 = off) the Stoch RSI arc pulses with a glow. */
+export const stochExtreme = (k: number | null, level: number) =>
+  level > 0 && k !== null && (k < level || k > 100 - level);
+
+export function useStochGlowLevel(): number {
+  return useStore(engine.store, (s) => s.settings.stochGlowLevel);
 }
 
 function arc(cx: number, cy: number, r: number, from: number, to: number): string {
@@ -129,6 +135,8 @@ function useSpring(target: number, snapKey: number): number {
 const FILL_FLASH_MS = 5_000;
 
 export function GridGauge(p: GridGaugeProps) {
+  const glowLevel = useStochGlowLevel();
+  const tipsOn = useTipsOn();
   const full = p.size !== 'compact';
   // Geometry. Everything is drawn in the SVG so it scales together.
   const W = full ? 260 : 150;
@@ -247,7 +255,7 @@ export function GridGauge(p: GridGaugeProps) {
         ? 'var(--warn)'
         : 'var(--accent)';
   // Stoch RSI inner arc: a thin track from 0 (left end) to 100 (right end), filled up to %K.
-  // Neutral between 15 and 85; green below 15 and red above 85, stronger the closer it gets to 0 or 100.
+  // Grey at 50, greener toward 0 and redder toward 100; below 10 or above 90 it pulses with a glow.
   const arcReading = p.stochArcTf ? p.stoch?.[p.stochArcTf] : null;
   let stochArc: React.ReactNode = null;
   if (p.stochArcTf) {
@@ -255,6 +263,7 @@ export function GridGauge(p: GridGaugeProps) {
     const sw = full ? 4 : 3;
     const k = arcReading ? Math.max(0, Math.min(100, arcReading.k)) : null;
     const color = stochArcColor(k);
+    const glow = stochExtreme(k, glowLevel);
     const kAngle = k === null ? null : START + (SWEEP * k) / 100;
     const mark = (v: number) => {
       const a = START + (SWEEP * v) / 100;
@@ -266,6 +275,7 @@ export function GridGauge(p: GridGaugeProps) {
     stochArc = (
       <g
         data-testid="stoch-arc"
+        data-extreme={glow ? 'true' : undefined}
         aria-label={`Stoch RSI ${p.stochArcTf} ${k === null ? 'warming up' : k.toFixed(0)}`}
       >
         <path
@@ -275,20 +285,40 @@ export function GridGauge(p: GridGaugeProps) {
           strokeWidth={sw}
           strokeLinecap="round"
         />
-        <text
-          x={cx - rA}
-          y={cy + (full ? 12 : 9)}
-          textAnchor="middle"
-          fontSize={full ? 9 : 7}
-          fill="var(--text-faint)"
+        <g
+          role={tipsOn ? 'button' : undefined}
+          aria-label={tipsOn ? 'What is Stoch RSI arc?' : undefined}
+          style={{ cursor: tipsOn ? 'help' : undefined }}
+          onClick={(e) => {
+            if (!tipsOn) return;
+            e.stopPropagation();
+            showTip(
+              'Stoch RSI arc',
+              'The inner arc with S: Stoch RSI %K for the chosen timeframe, 0 at the left end to 100 at the right. It turns greener as it nears 0 (oversold) and redder as it nears 100 (overbought), and glows near the ends (level set in Settings). Tick marks at 15 and 85.',
+            );
+          }}
         >
-          S
-        </text>
+          {tipsOn && (
+            <rect x={cx - rA - 9} y={cy + (full ? 2 : 1)} width="18" height="16" fill="transparent" />
+          )}
+          <text
+            x={cx - rA}
+            y={cy + (full ? 12 : 9)}
+            textAnchor="middle"
+            fontSize={full ? 9 : 7}
+            fill={tipsOn ? 'var(--text-muted)' : 'var(--text-faint)'}
+            textDecoration={tipsOn ? 'underline' : undefined}
+          >
+            S
+          </text>
+        </g>
         {mark(15)}
         {mark(85)}
         {kAngle !== null && kAngle > START + 0.5 && (
           <path
             d={arc(cx, cy, rA, START, kAngle)}
+            className={glow ? 'stoch-glow' : undefined}
+            style={glow ? ({ '--glow': color } as React.CSSProperties) : undefined}
             fill="none"
             stroke={color}
             strokeWidth={sw}
@@ -300,6 +330,8 @@ export function GridGauge(p: GridGaugeProps) {
             cx={dot[0]}
             cy={dot[1]}
             r={full ? 4 : 3}
+            className={glow ? 'stoch-glow' : undefined}
+            style={glow ? ({ '--glow': color } as React.CSSProperties) : undefined}
             fill={color}
             stroke="var(--surface)"
             strokeWidth="1.5"
@@ -346,15 +378,33 @@ export function GridGauge(p: GridGaugeProps) {
           />
         )}
         <line x1={tx1} y1={ty1} x2={tx2} y2={ty2} stroke="var(--text-faint)" strokeWidth="1" />
-        <text
-          x={cx - rM}
-          y={cy + (full ? 12 : 9)}
-          textAnchor="middle"
-          fontSize={full ? 9 : 7}
-          fill="var(--text-faint)"
+        <g
+          role={tipsOn ? 'button' : undefined}
+          aria-label={tipsOn ? 'What is MACD arc?' : undefined}
+          style={{ cursor: tipsOn ? 'help' : undefined }}
+          onClick={(e) => {
+            if (!tipsOn) return;
+            e.stopPropagation();
+            showTip(
+              'MACD arc',
+              'The innermost arc with M: MACD histogram, centred at the top. Swings right in green when MACD is above its signal line (momentum up), left in red when below (momentum down). The further it swings, the stronger the move compared with recent bars.',
+            );
+          }}
         >
-          M
-        </text>
+          {tipsOn && (
+            <rect x={cx - rM - 9} y={cy + (full ? 2 : 1)} width="18" height="16" fill="transparent" />
+          )}
+          <text
+            x={cx - rM}
+            y={cy + (full ? 12 : 9)}
+            textAnchor="middle"
+            fontSize={full ? 9 : 7}
+            fill={tipsOn ? 'var(--text-muted)' : 'var(--text-faint)'}
+            textDecoration={tipsOn ? 'underline' : undefined}
+          >
+            M
+          </text>
+        </g>
       </g>
     );
   }

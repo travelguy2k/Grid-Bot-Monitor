@@ -6,7 +6,7 @@ import {
   type StochRsiReading,
 } from '@gridwatch/core';
 import { fmtNum, fmtPrice, fmtUsd } from './format';
-import { stochArcColor } from './GridGauge';
+import { stochArcColor, stochExtreme, useStochGlowLevel } from './GridGauge';
 import { Tip } from './Tip';
 
 type Tf = '5m' | '15m' | '1h';
@@ -27,10 +27,11 @@ export interface PausedCounterProps {
 
 /**
  * Stoch RSI meters, 0 (left) to 100 (right), one row per timeframe. Same colours as the gauge:
- * green below 15 (oversold), red above 85 (overbought), stronger toward the ends.
+ * greener toward 0 (oversold), redder toward 100 (overbought), glowing near the ends.
  */
 function StochMeters(p: { stoch: Partial<Record<Tf, StochRsiReading | null>>; onTap?: () => void }) {
   const tfs: Tf[] = ['5m', '15m', '1h'];
+  const glowLevel = useStochGlowLevel();
   return (
     <button
       type="button"
@@ -52,8 +53,14 @@ function StochMeters(p: { stoch: Partial<Record<Tf, StochRsiReading | null>>; on
               <div className="absolute inset-y-0 right-0 w-[15%] rounded-r-full bg-down/25" />
               {k !== null && (
                 <div
-                  className="absolute top-1/2 h-[12px] w-[12px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface"
-                  style={{ left: `${k}%`, background: color === 'var(--text-muted)' ? 'var(--text)' : color }}
+                  className={`absolute top-1/2 h-[12px] w-[12px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface${stochExtreme(k, glowLevel) ? ' stoch-glow' : ''}`}
+                  style={
+                    {
+                      left: `${k}%`,
+                      background: color === 'var(--text-muted)' ? 'var(--text)' : color,
+                      '--glow': color,
+                    } as React.CSSProperties
+                  }
                 />
               )}
             </div>

@@ -201,7 +201,7 @@ export function BotCard({ id }: { id: string }) {
                     <Tip
                       title={'Grid gauge'}
                       text={
-                        'Three grid lines: buy on the left, the current line at the top, sell on the right. The pointer is the price; the centre shows grids completed today and flashes BUY or SELL when a line fills. The inner arcs are Stoch RSI (S) and MACD (M).'
+                        'Three grid lines: buy on the left, the current line at the top, sell on the right. The pointer is the price; the centre shows grids completed today and flashes BUY or SELL when a line fills. The inner arcs are Stoch RSI (S) and MACD (M): tap S or M for what they show.'
                       }
                     />
                   </span>
