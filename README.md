@@ -4,6 +4,14 @@ Monitor your Pionex grid bots and pause/resume Futures Grid bots fast during pri
 Phone-first, widget-first. **Your API key never leaves your device**, and whoever hosts the app
 can't see your bots, balances or actions.
 
+## Download
+
+Get the Android app from the [Releases page](https://github.com/travelguy2k/Grid-Bot-Monitor/releases). Install steps, key advice and privacy notes are in each release's notes.
+
+- Use a **read-only** Pionex API key, and never enable Withdraw.
+- Your key stays encrypted on your phone and goes only to Pionex. No accounts, no analytics.
+- Not affiliated with Pionex. Not financial advice; use at your own risk.
+
 > Status: **Phase 2 done**: the shared `core` package and the phone-first web app (demo mode, or your
 > real key through the personal relay). Next: Phase 3, the optional push service. Name "GridWatch" is a placeholder in `packages/core/src/config.ts`.
 

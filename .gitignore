@@ -9,3 +9,8 @@ coverage/
 test-results/
 playwright-report/
 dist-standalone/
+
+# Signing keys never go in the repo
+*.jks
+*.keystore
+keystore-base64.txt

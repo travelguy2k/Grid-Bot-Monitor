@@ -47,9 +47,23 @@ jobs:
       - name: Unit tests (request signing)
         working-directory: apps/android/android
         run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Signing key (when the repo has it)
+        env:
+          KEYSTORE_B64: ${{ secrets.GRIDWATCH_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/gridwatch.jks"
+            echo "GRIDWATCH_KEYSTORE=$RUNNER_TEMP/gridwatch.jks" >> "$GITHUB_ENV"
+          fi
       - name: Build APK
         working-directory: apps/android/android
-        run: ./gradlew --no-daemon assembleDebug
+        env:
+          GRIDWATCH_KEYSTORE_PASSWORD: ${{ secrets.GRIDWATCH_KEYSTORE_PASSWORD }}
+          GRIDWATCH_VERSION_NAME: 0.1.0-test.${{ github.run_number }}
+        run: |
+          # Minutes since 2026-01-01: always rises, across test builds and releases.
+          export GRIDWATCH_VERSION_CODE=$(( ($(date +%s) - 1767225600) / 60 ))
+          ./gradlew --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: GridWatch-android-debug

@@ -13,8 +13,9 @@ android {
     defaultConfig {
         applicationId "app.gridwatch.monitor"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // CI sets these: the run number keeps every build newer than the last, so updates install over it.
+        versionCode((System.getenv("GRIDWATCH_VERSION_CODE") ?: "1").toInteger())
+        versionName(System.getenv("GRIDWATCH_VERSION_NAME") ?: "0.1.0-dev")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,10 +23,30 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // One fixed signing key (kept as a private GitHub secret, never in this repo) so test builds and
+    // releases install over each other. Without it (local builds), Android's debug key is used.
+    def ks = System.getenv("GRIDWATCH_KEYSTORE")
+    def ksPass = System.getenv("GRIDWATCH_KEYSTORE_PASSWORD")
+    def haveKey = ks && ksPass && file(ks).exists()
+    signingConfigs {
+        if (haveKey) {
+            gridwatch {
+                storeFile file(ks)
+                storePassword ksPass
+                keyAlias "gridwatch"
+                keyPassword ksPass
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (haveKey) signingConfig signingConfigs.gridwatch
+        }
         release {
-            minifyEnabled true
+            // No shrinking: plugins, widgets and the background job are found by reflection.
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (haveKey) signingConfig signingConfigs.gridwatch
         }
     }
 }
