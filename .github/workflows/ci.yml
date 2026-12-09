@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (core, relay, web)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r test
+      - name: Web typecheck and build
+        run: pnpm --filter @gridwatch/web build
+
+  android:
+    name: Android app (debug APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: pnpm install --frozen-lockfile
+      - name: Build web app and copy it into the Android project
+        run: |
+          pnpm --filter @gridwatch/web build
+          pnpm --filter @gridwatch/android exec cap sync android
+      - name: Unit tests (request signing)
+        working-directory: apps/android/android
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Build APK
+        working-directory: apps/android/android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GridWatch-android-debug
+          path: apps/android/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

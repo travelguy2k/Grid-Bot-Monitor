@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Only Pionex hosts may be contacted from this page. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.pionex.com wss://ws.pionex.com">
+<title>GridWatch · Phase 0 CORS spike</title>
+<style>
+  :root { --bg:#0B0D12; --surface:#12151C; --border:rgba(255,255,255,.07); --text:#E6E8EE; --muted:#8A90A2; --accent:#4C8DFF; --up:#16C784; --down:#EA3943; --warn:#F5A524; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, -apple-system, "Inter", sans-serif; padding:16px; max-width:480px; margin-inline:auto; }
+  h1 { font-size:18px; margin:4px 0 4px; }
+  p { color:var(--muted); margin:6px 0 14px; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:14px; margin-bottom:12px; }
+  label { display:block; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:8px 0 4px; }
+  input { width:100%; padding:12px; border-radius:10px; border:1px solid var(--border); background:#0B0D12; color:var(--text); font:13px ui-monospace, "JetBrains Mono", monospace; }
+  button { width:100%; min-height:48px; margin-top:12px; border:0; border-radius:12px; background:var(--accent); color:#fff; font-weight:600; font-size:15px; }
+  .row { display:flex; justify-content:space-between; gap:8px; padding:10px 0; border-top:1px solid var(--border); }
+  .row:first-child { border-top:0; }
+  .name { font-weight:500; }
+  .res { font:12px ui-monospace, monospace; text-align:right; max-width:60%; word-break:break-word; }
+  .ok { color:var(--up); } .bad { color:var(--down); } .wait { color:var(--warn); }
+  small { color:var(--muted); display:block; margin-top:8px; }
+</style>
+</head>
+<body>
+  <h1>Phase 0: can a browser talk to Pionex?</h1>
+  <p>Runs a public GET, a signed GET and the public WebSocket straight from this page to Pionex. Nothing goes anywhere else (see the CSP in the source). The key fields are optional; with them empty the signed test uses a dummy key, which is enough to see whether the browser lets the request through.</p>
+
+  <div class="card">
+    <label for="k">API key (optional, use a read-only key)</label>
+    <input id="k" autocomplete="off" spellcheck="false">
+    <label for="s">API secret (optional, kept in memory only)</label>
+    <input id="s" type="password" autocomplete="off" spellcheck="false">
+    <button id="run">Run tests</button>
+    <small>Origin of this page: <span id="origin"></span></small>
+  </div>
+
+  <div class="card" id="results"></div>
+
+<script>
+const API = 'https://api.pionex.com';
+document.getElementById('origin').textContent = location.origin;
+
+const tests = [
+  ['Public GET (ticker)', testPublic],
+  ['Signed GET (bot list)', testSigned],
+  ['Public WebSocket', testWs],
+];
+
+function row(name) {
+  const el = document.createElement('div');
+  el.className = 'row';
+  el.innerHTML = `<span class="name"></span><span class="res wait">running…</span>`;
+  el.firstChild.textContent = name;
+  document.getElementById('results').appendChild(el);
+  return (ok, text) => { const r = el.lastChild; r.className = 'res ' + (ok ? 'ok' : 'bad'); r.textContent = text; };
+}
+
+async function hmacHex(secret, msg) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg));
+  return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function testPublic() {
+  const r = await fetch(API + '/api/v1/market/tickers?symbol=XRP_USDT');
+  const j = await r.json();
+  return [true, 'HTTP ' + r.status + ' · XRP ' + (j?.data?.tickers?.[0]?.close ?? '?')];
+}
+
+async function testSigned() {
+  const key = document.getElementById('k').value.trim() || 'dummy-key';
+  const secret = document.getElementById('s').value || 'dummy-secret';
+  const path = '/api/v1/bot/orders';
+  const query = 'timestamp=' + Date.now();
+  const sig = await hmacHex(secret, 'GET' + path + '?' + query);
+  const r = await fetch(API + path + '?' + query, { headers: { 'PIONEX-KEY': key, 'PIONEX-SIGNATURE': sig } });
+  const j = await r.json();
+  return [true, 'Reached Pionex · ' + (j.result ? 'result:true' : (j.code || 'result:false'))];
+}
+
+function testWs() {
+  return new Promise(resolve => {
+    let done = false;
+    const ws = new WebSocket('wss://ws.pionex.com/wsPub');
+    const finish = v => { if (!done) { done = true; try { ws.close(); } catch {} resolve(v); } };
+    ws.onopen = () => ws.send(JSON.stringify({ op: 'SUBSCRIBE', topic: 'TRADE', symbol: 'XRP_USDT' }));
+    ws.onmessage = e => { const m = String(e.data); if (m.includes('PING')) ws.send(m.replace('PING', 'PONG')); else finish([true, 'Message received']); };
+    ws.onerror = () => finish([false, 'Connection failed']);
+    setTimeout(() => finish([false, 'No message in 8s']), 8000);
+  });
+}
+
+document.getElementById('run').onclick = async () => {
+  document.getElementById('results').innerHTML = '';
+  for (const [name, fn] of tests) {
+    const set = row(name);
+    try { const [ok, text] = await fn(); set(ok, text); }
+    catch (e) { set(false, 'Blocked: ' + e.message + ' (CORS or network)'); }
+  }
+  document.getElementById('s').value = '';
+};
+</script>
+</body>
+</html>

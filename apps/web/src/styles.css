@@ -1,0 +1,166 @@
+@import 'tailwindcss';
+
+/* Design tokens. Mirrored in Swift and Kotlin later. */
+:root,
+[data-theme='dark'] {
+  --bg: #0b0d12;
+  --surface: #12151c;
+  --surface-2: #181c25;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --text: #e6e8ee;
+  --text-muted: #8a90a2;
+  --text-faint: #5a6072;
+  --accent: #4c8dff;
+  --up: #16c784;
+  --down: #ea3943;
+  --warn: #f5a524;
+  --highlight: rgba(255, 255, 255, 0.05);
+  --hatch: rgba(245, 165, 36, 0.12);
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  --bg: #f4f5f8;
+  --surface: #ffffff;
+  --surface-2: #eef0f4;
+  --border: rgba(10, 14, 25, 0.09);
+  --border-strong: rgba(10, 14, 25, 0.16);
+  --text: #12151c;
+  --text-muted: #565d6e;
+  --text-faint: #7d8496;
+  --accent: #2563eb;
+  --up: #067a4f;
+  --down: #c42530;
+  --warn: #a35f00;
+  --highlight: rgba(255, 255, 255, 0.9);
+  --hatch: rgba(163, 95, 0, 0.1);
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-muted: var(--text-muted);
+  --color-faint: var(--text-faint);
+  --color-accent: var(--accent);
+  --color-up: var(--up);
+  --color-down: var(--down);
+  --color-warn: var(--warn);
+  --font-sans: 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.label {
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 var(--highlight);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+.flash-up {
+  animation: flash-up 600ms ease-out;
+}
+.flash-down {
+  animation: flash-down 600ms ease-out;
+}
+@keyframes flash-up {
+  from {
+    background-color: color-mix(in srgb, var(--up) 22%, transparent);
+  }
+}
+@keyframes flash-down {
+  from {
+    background-color: color-mix(in srgb, var(--down) 22%, transparent);
+  }
+}
+
+.pulse-dot {
+  animation: pulse 2s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.shake {
+  animation: shake 400ms ease-in-out;
+}
+@keyframes shake {
+  25% {
+    transform: translateX(-2px);
+  }
+  75% {
+    transform: translateX(2px);
+  }
+}
+
+.marker-pulse {
+  animation: pulse 900ms ease-in-out infinite;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

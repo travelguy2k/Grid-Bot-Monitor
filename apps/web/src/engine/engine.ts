@@ -1,0 +1,1329 @@
+import {
+  AlertDeduper,
+  CandleBuilder,
+  CrossingTracker,
+  PauseController,
+  PionexClient,
+  PriceTriggerWatcher,
+  SpikeDetector,
+  StochConditionTracker,
+  TIMEFRAME_MS,
+  applySnapshot,
+  dayKey,
+  detectCapabilities,
+  evaluatePlan,
+  finalDayApr,
+  dayLengthMs,
+  priceExecutorFor,
+  quickPauseDefaultFor,
+  quickPauseLevels,
+  readStochRsi,
+  smartDefaultCondition,
+  startOfDay,
+  type AlertRecord,
+  type AlertType,
+  type AuditEntry,
+  type BotDetail,
+  type Capabilities,
+  type CrossingEvent,
+  type DailyStatsRow,
+  type Direction,
+  type QuickPauseOffset,
+  type ResumePlan,
+  type StochRsiReading,
+  type Timeframe,
+  type Transport,
+} from '@gridwatch/core';
+import { PauseLedger, type PauseRecord } from './pauseLedger';
+import { MockClock, MockPionex } from '@gridwatch/core/mock';
+import { webSigner, newId } from '../platform/crypto';
+import { db, kvGet, kvSet } from '../platform/db';
+import {
+  forgetBackgroundKey,
+  isNative,
+  nativeTransport,
+  shareKeyWithBackground,
+  writeWidgetSnapshot,
+  type WidgetSnapshot,
+} from '../platform/native';
+import { relayTransport } from '../platform/transport';
+import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { Store } from './store';
+
+export type Tab = 'overview' | 'bots' | 'history' | 'alerts' | 'settings';
+export type StochTf = '5m' | '15m' | '1h';
+const STOCH_TFS: StochTf[] = ['5m', '15m', '1h'];
+
+export interface PlanRuntime {
+  plan: ResumePlan;
+  pausedAt: number;
+  priceWatcher: PriceTriggerWatcher | null;
+  stoch: StochConditionTracker | null;
+  status: 'pionex' | 'watching' | 'asking' | 'fired' | 'failed';
+  note: string | null;
+}
+
+export interface BotView {
+  detail: BotDetail;
+  price: number | null;
+  prevPrice: number | null;
+  mark: number | null;
+  price15mAgo: number | null;
+  move5m: number | null;
+  crossing: CrossingEvent | null;
+  stoch: Record<StochTf, StochRsiReading | null>;
+  nextClose: Record<StochTf, number>;
+  today: DailyStatsRow | null;
+  yesterday: DailyStatsRow | null;
+  plan: PlanRuntime | null;
+  pausedAt: number | null;
+  pausePriceLocal: number | null;
+  /** Pause line and same-price lots for the paused counter (this device only). */
+  pauseRecord: PauseRecord | null;
+  pending: 'pausing' | 'resuming' | null;
+  lastError: string | null;
+  updatedAt: number;
+  pricePrecision: number;
+  fundingRate: number | null;
+  nextFundingTime: number | null;
+}
+
+export interface ActivityItem {
+  id: string;
+  ts: number;
+  kind: 'fill' | 'pause' | 'resume' | 'alert' | 'cross' | 'info';
+  symbol: string | null;
+  text: string;
+}
+
+export interface Toast {
+  id: string;
+  text: string;
+  tone: 'neutral' | 'up' | 'down' | 'warn';
+  action?: { label: string; botId: string; kind: 'edit_trigger' | 'open_pause' };
+  until: number;
+}
+
+export type Sheet =
+  | { kind: 'pause'; botId: string }
+  | { kind: 'quick_pause'; botId: string }
+  | { kind: 'trigger'; botId: string }
+  | { kind: 'resume'; botId: string }
+  | { kind: 'stat'; botId: string | null; stat: string }
+  | { kind: 'step_up'; reason: string }
+  | { kind: 'pause_all'; quick: boolean }
+  | { kind: 'detail'; botId: string }
+  | { kind: 'chart'; botId: string };
+
+export interface AppState {
+  mode: 'none' | 'mock' | 'relay';
+  phase: 'loading' | 'onboarding' | 'locked' | 'ready';
+  bots: Record<string, BotView>;
+  order: string[];
+  caps: Capabilities | null;
+  balanceUsdt: number;
+  equityNow: number | null;
+  equityDayStart: number | null;
+  equityHistory: { ts: number; equity: number }[];
+  connection: 'live' | 'stale' | 'offline' | 'connecting';
+  lastUpdate: number;
+  activity: ActivityItem[];
+  alerts: AlertRecord[];
+  audit: AuditEntry[];
+  settings: Settings;
+  stepUpUntil: number;
+  toast: Toast | null;
+  tab: Tab;
+  sheet: Sheet | null;
+  profileLabel: string | null;
+  error: string | null;
+}
+
+const initial: AppState = {
+  mode: 'none',
+  phase: 'loading',
+  bots: {},
+  order: [],
+  caps: null,
+  balanceUsdt: 0,
+  equityNow: null,
+  equityDayStart: null,
+  equityHistory: [],
+  connection: 'connecting',
+  lastUpdate: 0,
+  activity: [],
+  alerts: [],
+  audit: [],
+  settings: DEFAULT_SETTINGS,
+  stepUpUntil: 0,
+  toast: null,
+  tab: 'overview',
+  sheet: null,
+  profileLabel: null,
+  error: null,
+};
+
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/**
+ * Everything that runs while the app is open: price feed, polling, indicators, triggers,
+ * snapshots and controls. UI components only read the store and call these methods.
+ */
+export class Engine {
+  readonly store = new Store<AppState>(initial);
+  private client: PionexClient | null = null;
+  private controller: PauseController | null = null;
+  private mock: MockPionex | null = null;
+  private clock = { now: () => Date.now() };
+  private timers: number[] = [];
+  private sources: EventSource[] = [];
+  private spikes = new Map<string, SpikeDetector>();
+  private crossers = new Map<string, CrossingTracker>();
+  private candles = new Map<string, Record<Timeframe, CandleBuilder>>();
+  private livePrice = new Map<string, { price: number; ts: number }>();
+  private ledger = new PauseLedger();
+  private dedupe = new AlertDeduper();
+  private lastWatchedAt = Date.now();
+  private plansStore: Record<string, { plan: ResumePlan; pausedAt: number }> = {};
+  private polling = false;
+
+  // ------------------------------------------------------------------ lifecycle
+
+  async boot(): Promise<void> {
+    const saved = await kvGet<Partial<Settings>>('settings');
+    const settings = { ...DEFAULT_SETTINGS, ...(saved ?? {}) };
+    this.store.set({ settings });
+    applyTheme(settings.theme);
+    const mode = await kvGet<'mock' | 'relay'>('mode');
+    const profile = await kvGet<{ label: string }>('profile');
+    if (mode === 'mock') await this.startMock();
+    else if (mode === 'relay' && profile)
+      this.store.set({ phase: 'locked', mode: 'relay', profileLabel: profile.label });
+    else this.store.set({ phase: 'onboarding' });
+  }
+
+  async startMock(): Promise<void> {
+    this.stop();
+    const clock = new MockClock(Date.now());
+    this.mock = new MockPionex({ clock, controlDelayMs: 2_500, failureRate: 0.05, seed: 7 });
+    this.clock = { now: () => Date.now() };
+    await kvSet('mode', 'mock');
+    this.store.set({ mode: 'mock', phase: 'ready', profileLabel: 'Demo (mock data)' });
+    await this.connect(this.mock, { key: 'demo', secret: 'demo' });
+  }
+
+  async startRelay(apiKey: string, secret: string, label: string): Promise<void> {
+    this.stop();
+    this.mock = null;
+    await kvSet('mode', 'relay');
+    this.store.set({ mode: 'relay', phase: 'ready', profileLabel: label });
+    // In the Android/Mac app requests go straight to Pionex; in a browser they need the personal relay.
+    const transport = isNative() ? nativeTransport() : relayTransport(this.store.get().settings.relayUrl);
+    await this.connect(transport, { key: apiKey, secret });
+    // Let the background check and home-screen widget read bots while the app is closed (read-only GETs).
+    shareKeyWithBackground(apiKey, secret).catch(() => undefined);
+  }
+
+  stop(): void {
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    for (const s of this.sources) s.close();
+    this.sources = [];
+    this.client = null;
+    this.controller = null;
+  }
+
+  lock(): void {
+    // Forget the decrypted secret: drop the client that holds it.
+    if (this.store.get().mode !== 'relay') return;
+    this.stop();
+    this.store.set({ phase: 'locked', bots: {}, order: [], stepUpUntil: 0, sheet: null });
+  }
+
+  private async connect(transport: Transport, credentials: { key: string; secret: string }): Promise<void> {
+    this.store.set({ connection: 'connecting', error: null });
+    this.client = new PionexClient({
+      transport,
+      signer: webSigner,
+      clock: this.clock,
+      credentials,
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    });
+    this.controller = new PauseController({
+      client: this.client,
+      clock: this.clock,
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      price: (s) => this.livePrice.get(s)?.price ?? null,
+      audit: (e) => void this.addAudit(e),
+      newId,
+      pollIntervalMs: 1_200,
+    });
+    await this.loadLocal();
+    try {
+      const { caps, bots } = await detectCapabilities(this.client, this.clock);
+      this.store.set({ caps });
+      const order = bots.map((b) => b.id);
+      const views: Record<string, BotView> = {};
+      for (const b of bots) {
+        const today = await this.loadDaily(
+          b.id,
+          dayKey(Date.now(), this.store.get().settings.dayBoundary, TZ),
+        );
+        const yesterday = await this.loadDaily(
+          b.id,
+          dayKey(Date.now() - 86_400_000, this.store.get().settings.dayBoundary, TZ),
+        );
+        views[b.id] = {
+          detail: { ...b, controllable: false } as BotDetail,
+          price: null,
+          prevPrice: null,
+          mark: null,
+          price15mAgo: null,
+          move5m: null,
+          crossing: null,
+          stoch: { '5m': null, '15m': null, '1h': null },
+          nextClose: { '5m': 0, '15m': 0, '1h': 0 },
+          today,
+          yesterday,
+          plan: null,
+          pausedAt: null,
+          pausePriceLocal: null,
+          pauseRecord: null,
+          pending: null,
+          lastError: null,
+          updatedAt: 0,
+          pricePrecision: 4,
+          fundingRate: null,
+          nextFundingTime: null,
+        };
+      }
+      this.store.set({ bots: views, order });
+      await this.loadSymbols();
+      await this.poll();
+      await this.restorePlans();
+      this.startFeeds();
+      this.timers.push(window.setInterval(() => void this.poll(), this.mock ? 4_000 : 10_000));
+      this.timers.push(window.setInterval(() => this.tick(), 1_000));
+      this.timers.push(window.setInterval(() => void this.persistMinute(), 60_000));
+      this.timers.push(window.setInterval(() => void this.refreshCaps(), 6 * 3_600_000));
+    } catch (e) {
+      this.store.set({ connection: 'offline', error: (e as Error).message });
+    }
+  }
+
+  private async refreshCaps(): Promise<void> {
+    if (!this.client) return;
+    try {
+      const { caps } = await detectCapabilities(this.client, this.clock);
+      this.store.set({ caps });
+    } catch {
+      /* keep the previous result */
+    }
+  }
+
+  private async loadLocal(): Promise<void> {
+    const d = await db();
+    const since = Date.now() - 30 * 86_400_000;
+    const audit = (await d.getAllFromIndex('audit', 'ts', IDBKeyRange.lowerBound(since))).reverse();
+    const alerts = (await d.getAllFromIndex('alerts', 'ts', IDBKeyRange.lowerBound(since))).reverse();
+    const equityHistory = await d.getAll('equity', IDBKeyRange.lowerBound(since));
+    this.plansStore = (await kvGet<typeof this.plansStore>('plans')) ?? {};
+    const dd = await kvGet<Record<string, number>>('dedupe');
+    if (dd) this.dedupe.import(dd);
+    this.store.set({ audit, alerts, equityHistory });
+  }
+
+  private async loadDaily(botId: string, day: string): Promise<DailyStatsRow | null> {
+    return (await (await db()).get('daily', [botId, day])) ?? null;
+  }
+
+  private async loadSymbols(): Promise<void> {
+    if (!this.client) return;
+    try {
+      const syms = await this.client.symbols();
+      const prec = new Map(syms.map((s) => [s.symbol, s.pricePrecision]));
+      this.patchBots((v) => ({ pricePrecision: prec.get(v.detail.symbol) ?? v.pricePrecision }));
+    } catch {
+      /* keep default precision */
+    }
+  }
+
+  // ------------------------------------------------------------------ prices
+
+  private symbols(): string[] {
+    const s = this.store.get();
+    return [...new Set(s.order.map((id) => s.bots[id]!.detail.symbol))];
+  }
+
+  private startFeeds(): void {
+    const symbols = this.symbols();
+    for (const sym of symbols) {
+      this.spikes.set(sym, new SpikeDetector(sym, this.spikeThresholds(sym)));
+      void this.seedCandles(sym);
+    }
+    if (this.mock) {
+      const mock = this.mock;
+      this.timers.push(
+        window.setInterval(() => {
+          mock.advance(Date.now() - mock.clock.now());
+          for (const sym of symbols) this.onTrade(sym, mock.price(sym), Date.now());
+        }, 1_000),
+      );
+      return;
+    }
+    const base = this.store.get().settings.relayUrl.replace(/\/$/, '');
+    for (const sym of symbols) {
+      const es = new EventSource(`${base}/stream?symbol=${encodeURIComponent(sym)}`);
+      es.onmessage = (e) => {
+        try {
+          const m = JSON.parse(e.data as string) as {
+            topic?: string;
+            data?: { price: string; timestamp: number }[];
+          };
+          if (m.topic !== 'TRADE' || !m.data?.length) return;
+          const latest = m.data[0]!;
+          this.onTrade(sym, Number(latest.price), latest.timestamp);
+        } catch {
+          /* ignore malformed */
+        }
+      };
+      this.sources.push(es);
+    }
+  }
+
+  private spikeThresholds(sym: string) {
+    const s = this.store.get().settings;
+    return s.perSymbolSpike[sym] ?? s.spike;
+  }
+
+  private async seedCandles(sym: string): Promise<void> {
+    if (!this.client) return;
+    const map = {} as Record<Timeframe, CandleBuilder>;
+    for (const tf of ['1m', '5m', '15m', '1h'] as Timeframe[]) {
+      try {
+        const k = await this.client.klines(sym, tf, tf === '1m' ? 60 : 250);
+        map[tf] = new CandleBuilder(k, TIMEFRAME_MS[tf]);
+      } catch {
+        map[tf] = new CandleBuilder([], TIMEFRAME_MS[tf]);
+      }
+    }
+    this.candles.set(sym, map);
+    this.updateStoch(sym);
+  }
+
+  private onTrade(sym: string, price: number, ts: number): void {
+    if (!Number.isFinite(price) || price <= 0) return;
+    this.livePrice.set(sym, { price, ts });
+    this.lastWatchedAt = Date.now();
+    const builders = this.candles.get(sym);
+    let closed1m = null;
+    if (builders) {
+      for (const tf of Object.keys(builders) as Timeframe[]) {
+        const c = builders[tf].pushTrade(price, 0, ts);
+        if (tf === '1m' && c) closed1m = c;
+      }
+    }
+    const spike = this.spikes.get(sym);
+    const events = spike?.push(price, ts) ?? [];
+    for (const ev of events) {
+      const pct = `${ev.pct >= 0 ? '+' : ''}${ev.pct.toFixed(2)}%`;
+      this.raise(
+        'sudden_move',
+        sym,
+        `${sym.replace('_PERP', '')} ${ev.direction === 'up' ? '▲' : '▼'} ${pct} in ${ev.window}`,
+        'Open the app to pause if needed.',
+        `${ev.window}`,
+      );
+    }
+    const s = this.store.get();
+    const crossings: Record<string, CrossingEvent> = {};
+    for (const id of s.order) {
+      const v = s.bots[id]!;
+      if (v.detail.symbol !== sym || !('grid' in v.detail)) continue;
+      let tr = this.crossers.get(id);
+      if (!tr) this.crossers.set(id, (tr = new CrossingTracker(v.detail.grid)));
+      const cx = tr.update(price, ts);
+      if (cx) crossings[id] = cx;
+      const plan = v.plan;
+      if (plan?.priceWatcher) {
+        plan.priceWatcher.onPrice(price, ts);
+        if (closed1m) plan.priceWatcher.onCandleClose(closed1m);
+      }
+    }
+    this.patchBots((v, id) =>
+      v.detail.symbol !== sym
+        ? {}
+        : {
+            prevPrice: v.price,
+            price,
+            move5m: spike?.movePct(5 * 60_000, ts) ?? null,
+            price15mAgo: spike?.priceAgo(15 * 60_000, ts) ?? null,
+            crossing: crossings[id] ?? v.crossing,
+          },
+    );
+    for (const [id, cx] of Object.entries(crossings)) {
+      this.activity(
+        'cross',
+        sym,
+        `Grid crossed ${cx.direction === 'up' ? '▲' : '▼'} ${cx.level.toFixed(s.bots[id]!.pricePrecision)}`,
+      );
+    }
+  }
+
+  private updateStoch(sym: string): void {
+    const builders = this.candles.get(sym);
+    if (!builders) return;
+    const s = this.store.get().settings;
+    const cfg = { ...s.stoch, ...(s.stochPerSymbol[sym] ?? {}) };
+    const now = Date.now();
+    const readings = {} as Record<StochTf, StochRsiReading | null>;
+    const nextClose = {} as Record<StochTf, number>;
+    for (const tf of STOCH_TFS) {
+      builders[tf].tick(now);
+      readings[tf] = readStochRsi(builders[tf].series, s.stochMode, cfg);
+      nextClose[tf] = builders[tf].msUntilClose(now);
+    }
+    // Feed device-side Stoch RSI resume conditions.
+    const st = this.store.get();
+    for (const id of st.order) {
+      const v = st.bots[id]!;
+      if (v.detail.symbol !== sym || !v.plan?.stoch) continue;
+      for (const tf of STOCH_TFS) {
+        const closedRead = readStochRsi(builders[tf].series, 'closed', cfg);
+        const liveRead = readStochRsi(builders[tf].series, 'live', cfg);
+        if (closedRead)
+          v.plan.stoch.observe({
+            timeframe: tf,
+            k: closedRead.k,
+            d: closedRead.d,
+            openTime: closedRead.openTime,
+            closed: true,
+          });
+        if (liveRead && liveRead.live)
+          v.plan.stoch.observe({
+            timeframe: tf,
+            k: liveRead.k,
+            d: liveRead.d,
+            openTime: liveRead.openTime,
+            closed: false,
+          });
+      }
+    }
+    this.patchBots((v) => (v.detail.symbol === sym ? { stoch: readings, nextClose } : {}));
+  }
+
+  // ------------------------------------------------------------------ polling
+
+  private async poll(): Promise<void> {
+    if (!this.client || this.polling) return;
+    this.polling = true;
+    const client = this.client;
+    try {
+      const s = this.store.get();
+      const canControl = s.caps?.botControl === 'yes';
+      const marks = new Map<string, { mark: number | null; rate: number | null; next: number | null }>();
+      for (const sym of this.symbols()) {
+        if (!sym.endsWith('_PERP')) continue;
+        try {
+          const m = await client.markPrice(sym);
+          marks.set(sym, { mark: m.mark, rate: m.fundingRate, next: m.nextFundingTime });
+        } catch {
+          /* mark is optional */
+        }
+      }
+      for (const id of s.order) {
+        const v = this.store.get().bots[id];
+        if (!v) continue;
+        const mk = marks.get(v.detail.symbol);
+        const mark = mk?.mark ?? this.livePrice.get(v.detail.symbol)?.price ?? null;
+        const detail = await client.botDetail(v.detail, mark, canControl);
+        this.onDetail(id, detail, mark, mk?.rate ?? null, mk?.next ?? null);
+      }
+      try {
+        const bal = await client.balances();
+        const usdt = bal.find((b) => b.coin === 'USDT');
+        this.store.set({ balanceUsdt: (usdt?.free ?? 0) + (usdt?.locked ?? 0) });
+      } catch {
+        /* balance is optional for equity */
+      }
+      this.computeEquity();
+      this.store.set({ connection: 'live', lastUpdate: Date.now(), error: null });
+      this.maybeWriteWidget();
+    } catch (e) {
+      this.store.set({ connection: navigator.onLine ? 'stale' : 'offline', error: (e as Error).message });
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  private onDetail(
+    id: string,
+    detail: BotDetail,
+    mark: number | null,
+    rate: number | null,
+    nextFunding: number | null,
+  ): void {
+    const prev = this.store.get().bots[id];
+    if (!prev) return;
+    const was = prev.detail.status;
+    const now = Date.now();
+    const settings = this.store.get().settings;
+    // Daily row from snapshot (futures and spot)
+    let today = prev.today;
+    if (detail.kind === 'futures_grid' || detail.kind === 'spot_grid') {
+      const snap = {
+        botId: id,
+        ts: now,
+        completedGrids: detail.completedGrids,
+        gridProfit: detail.gridProfit,
+        totalFundingFee: detail.kind === 'futures_grid' ? detail.totalFundingFee : 0,
+        investment: detail.investment,
+        unrealizedPnl: detail.kind === 'futures_grid' ? detail.unrealizedPnl : null,
+        price: this.livePrice.get(detail.symbol)?.price ?? mark,
+        status: detail.status,
+      };
+      const r = applySnapshot(
+        today,
+        snap,
+        settings.dayBoundary,
+        TZ,
+        startOfDay(now, settings.dayBoundary, TZ),
+      );
+      today = r.row;
+      if (r.closed) {
+        void (async () => (await db()).put('daily', r.closed!))();
+        this.patchBot(id, { yesterday: r.closed });
+      }
+      if (
+        prev.detail.kind !== 'future_hedge_grid' &&
+        'completedGrids' in prev.detail &&
+        prev.detail.completedGrids !== null &&
+        detail.completedGrids !== null &&
+        detail.completedGrids > prev.detail.completedGrids
+      ) {
+        const n = detail.completedGrids - prev.detail.completedGrids;
+        this.activity('fill', detail.symbol, `${n} grid${n > 1 ? 's' : ''} completed`);
+      }
+    }
+    let pausedAt = prev.pausedAt;
+    if (detail.status === 'paused' && was !== 'paused') pausedAt = pausedAt ?? now;
+    if (detail.status === 'running') pausedAt = null;
+    // Status changed without us acting → tell the user.
+    if (
+      prev.updatedAt > 0 &&
+      !prev.pending &&
+      was !== detail.status &&
+      ['running', 'paused', 'canceled'].includes(detail.status)
+    ) {
+      const plan = this.plansStore[id];
+      if (was === 'paused' && detail.status === 'running' && plan) {
+        this.activity('resume', detail.symbol, 'Pionex resume trigger fired, grid resumed');
+        this.raise(
+          'state_changed',
+          detail.symbol,
+          `${short(detail.symbol)} grid resumed`,
+          'Your Pionex-side resume trigger fired.',
+        );
+        void this.addAudit({
+          id: newId(),
+          ts: now,
+          botId: id,
+          symbol: detail.symbol,
+          action: 'trigger_fired',
+          priceAtAction: this.livePrice.get(detail.symbol)?.price ?? null,
+          detail: { executor: 'pionex' },
+          result: 'ok',
+        });
+        void this.clearPlan(id);
+      } else if (['running', 'paused', 'canceled'].includes(was)) {
+        this.raise(
+          'state_changed',
+          detail.symbol,
+          `${short(detail.symbol)} is now ${detail.status}`,
+          'The bot changed state outside GridWatch.',
+        );
+      }
+    }
+    // Liquidation distance alert
+    if (detail.kind === 'futures_grid' && detail.liquidationPrice && mark) {
+      const dist = (Math.abs(mark - detail.liquidationPrice) / mark) * 100;
+      if (dist < settings.liqWarnPct / 2)
+        this.raise(
+          'liquidation_distance',
+          detail.symbol,
+          `${short(detail.symbol)} liquidation ${dist.toFixed(1)}% away`,
+          `Liquidation at ${detail.liquidationPrice}.`,
+        );
+    }
+    if ('grid' in detail) {
+      const p = this.livePrice.get(detail.symbol)?.price;
+      if (p && detail.status === 'running' && (p > detail.grid.upper || p < detail.grid.lower)) {
+        this.raise(
+          'out_of_range',
+          detail.symbol,
+          `${short(detail.symbol)} price is outside the grid range`,
+          `Range ${detail.grid.lower}–${detail.grid.upper}.`,
+        );
+      }
+    }
+    let pauseRecord = prev.pauseRecord;
+    if ('grid' in detail) {
+      const lp = this.livePrice.get(detail.symbol)?.price ?? mark;
+      pauseRecord = { ...this.ledger.observe(id, detail.grid, detail.status, lp, now) };
+    }
+    this.patchBot(id, {
+      detail,
+      mark,
+      today,
+      pausedAt,
+      pauseRecord,
+      updatedAt: now,
+      fundingRate: rate,
+      nextFundingTime: nextFunding,
+    });
+  }
+
+  private lastWidgetWrite = 0;
+
+  /** Native apps only: hand the home-screen widget a fresh snapshot (at most once a minute). */
+  private maybeWriteWidget(): void {
+    if (!isNative() || Date.now() - this.lastWidgetWrite < 60_000) return;
+    this.lastWidgetWrite = Date.now();
+    const s = this.store.get();
+    const bots = s.order
+      .map((id) => s.bots[id])
+      .filter((v): v is BotView => !!v && v.detail.status !== 'canceled')
+      .map((v) => {
+        const d = v.detail;
+        const row = v.today;
+        return {
+          id: d.id,
+          kind: d.kind,
+          symbol: d.symbol,
+          short: short(d.symbol),
+          status: d.status,
+          price: v.price,
+          precision: v.pricePrecision,
+          todayProfit: row ? row.gridProfitNow - row.gridProfitStart : null,
+          dayStartGridProfit: row ? row.gridProfitStart : null,
+          gridProfit: 'gridProfit' in d ? d.gridProfit : null,
+          completedGrids: row ? row.gridsNow : null,
+          dayStartGrids: row ? row.gridsStart : null,
+          gridsToday: row ? row.gridsNow - row.gridsStart : null,
+          grid: 'grid' in d ? { ...d.grid } : null,
+        };
+      });
+    const snap: WidgetSnapshot = {
+      ts: Date.now(),
+      dayKey: dayKey(Date.now(), s.settings.dayBoundary, TZ),
+      equity: s.equityNow,
+      todayPnl: s.equityNow !== null && s.equityDayStart !== null ? s.equityNow - s.equityDayStart : null,
+      bots,
+    };
+    writeWidgetSnapshot(snap).catch(() => undefined);
+  }
+
+  private computeEquity(): void {
+    const s = this.store.get();
+    let total = s.balanceUsdt;
+    // Wait for live prices so the first equity point (the day's baseline) isn't skewed.
+    if (s.order.some((id) => s.bots[id]!.detail.kind === 'spot_grid' && !s.bots[id]!.price)) return;
+    for (const id of s.order) {
+      const d = s.bots[id]!.detail;
+      if (d.kind === 'futures_grid')
+        total += d.investment + (d.gridProfit ?? 0) + (d.unrealizedPnl ?? 0) + (d.totalFundingFee ?? 0);
+      else if (d.kind === 'spot_grid') {
+        const p = s.bots[id]!.price;
+        total += p ? d.baseAmount * p + d.quoteAmount : d.investment + d.gridProfit;
+      }
+    }
+    const dayStart = startOfDay(Date.now(), s.settings.dayBoundary, TZ);
+    const first = s.equityHistory.find((e) => e.ts >= dayStart);
+    this.store.set({ equityNow: total, equityDayStart: first?.equity ?? s.equityDayStart ?? total });
+  }
+
+  private async persistMinute(): Promise<void> {
+    const s = this.store.get();
+    const d = await db();
+    for (const id of s.order) {
+      const row = s.bots[id]!.today;
+      if (row) await d.put('daily', row);
+    }
+    if (s.equityNow !== null) {
+      const p = { ts: Date.now(), equity: s.equityNow };
+      await d.put('equity', p);
+      this.store.set({ equityHistory: [...s.equityHistory, p].slice(-50_000) });
+    }
+    await kvSet('dedupe', this.dedupe.export());
+  }
+
+  // ------------------------------------------------------------------ 1 s tick: stoch, plans, staleness
+
+  private tick(): void {
+    for (const sym of this.symbols()) this.updateStoch(sym);
+    if (this.store.get().lastUpdate > 0) this.computeEquity();
+    const s = this.store.get();
+    const stale = s.lastUpdate > 0 && Date.now() - s.lastUpdate > 30_000;
+    if (stale && s.connection === 'live') this.store.set({ connection: 'stale' });
+    if (s.toast && Date.now() > s.toast.until) this.store.set({ toast: null });
+    if (
+      s.mode === 'relay' &&
+      s.settings.autoLockMinutes > 0 &&
+      Date.now() - lastInteraction > s.settings.autoLockMinutes * 60_000
+    )
+      this.lock();
+    for (const id of s.order) {
+      const v = s.bots[id]!;
+      const rt = v.plan;
+      if (!rt || rt.status !== 'watching' || v.detail.status !== 'paused') continue;
+      const decision = evaluatePlan(rt.plan, {
+        now: Date.now(),
+        pausedAt: rt.pausedAt,
+        priceSatisfied: rt.priceWatcher?.satisfied ?? false,
+        stochSatisfied: rt.stoch?.satisfied ?? false,
+        lastWatchedAt: this.lastWatchedAt,
+        crossedWhileUnwatched: false,
+      });
+      if (decision.action === 'resume') void this.fireResume(id, decision.reason);
+      else if (decision.action === 'ask' || decision.action === 'notify_missed') {
+        rt.status = 'asking';
+        rt.note = decision.reason;
+        this.raise(
+          'auto_resume_reminder',
+          v.detail.symbol,
+          `${short(v.detail.symbol)}: ${decision.reason}`,
+          'Resume now?',
+        );
+        this.patchBot(id, { plan: { ...rt } });
+      } else if (decision.action === 'max_wait') {
+        if (decision.outcome === 'resume') void this.fireResume(id, 'maximum wait reached');
+        else {
+          rt.status = decision.outcome === 'notify' ? 'asking' : 'fired';
+          rt.note = 'Maximum wait reached';
+          this.raise(
+            'auto_resume_reminder',
+            v.detail.symbol,
+            `${short(v.detail.symbol)}: resume condition not met in time`,
+            decision.outcome === 'notify' ? 'Open to decide.' : 'Staying paused.',
+          );
+          this.patchBot(id, { plan: { ...rt } });
+        }
+      }
+    }
+  }
+
+  private async fireResume(id: string, reason: string): Promise<void> {
+    const v = this.store.get().bots[id];
+    if (!v?.plan || !this.controller || v.detail.kind !== 'futures_grid') return;
+    v.plan.status = 'fired';
+    // Re-check: still paused and still allowed to control.
+    if (v.detail.status !== 'paused' || this.store.get().caps?.botControl !== 'yes') {
+      v.plan.status = 'failed';
+      v.plan.note = 'The bot is no longer paused, or this key lost control permission.';
+      this.patchBot(id, { plan: { ...v.plan } });
+      return;
+    }
+    this.patchBot(id, { pending: 'resuming' });
+    const r = await settle(this.controller.resume(v.detail, { reason }));
+    this.patchBot(id, { pending: null, lastError: r.ok ? null : r.message });
+    if (r.ok) {
+      const price = r.confirmedPrice?.toFixed(v.pricePrecision) ?? '';
+      this.raise(
+        'state_changed',
+        v.detail.symbol,
+        `${short(v.detail.symbol)} ${reason}, grid resumed`,
+        `Price ${price}.`,
+      );
+      this.activity('resume', v.detail.symbol, `Resumed: ${reason}`);
+      await this.clearPlan(id);
+      void this.poll();
+    } else {
+      this.raise('control_failed', v.detail.symbol, `${short(v.detail.symbol)} resume failed`, r.message);
+      v.plan.status = 'failed';
+      v.plan.note = r.message;
+      this.patchBot(id, { plan: { ...v.plan } });
+    }
+  }
+
+  // ------------------------------------------------------------------ controls
+
+  stepUpValid(): boolean {
+    return Date.now() < this.store.get().stepUpUntil;
+  }
+
+  grantStepUp(): void {
+    this.store.set({ stepUpUntil: Date.now() + this.store.get().settings.stepUpMinutes * 60_000 });
+  }
+
+  controlsBlockedReason(botId: string): string | null {
+    const s = this.store.get();
+    const v = s.bots[botId];
+    if (!v) return 'Unknown bot';
+    if (v.detail.kind === 'spot_grid') return 'Pionex has no API pause for Spot Grid bots.';
+    if (v.detail.kind !== 'futures_grid')
+      return 'Cross-margin and copy bots are view-only in the Pionex API.';
+    if (s.caps?.botControl === 'no') return 'Add bot-control permission to enable pause/resume.';
+    if (s.caps?.botControl !== 'yes') return 'Checking key permissions…';
+    if (s.connection !== 'live') return 'Controls are off while price data is stale.';
+    if (!v.price || Date.now() - (this.livePrice.get(v.detail.symbol)?.ts ?? 0) > 30_000)
+      return 'Waiting for live prices.';
+    return null;
+  }
+
+  async pause(
+    botId: string,
+    opts: {
+      keepTakeProfit?: boolean;
+      keepStopLoss?: boolean;
+      plan?: Omit<ResumePlan, 'id' | 'botId' | 'symbol' | 'createdAt' | 'reference'> | null;
+      quick?: { offset: QuickPauseOffset; direction: Direction } | null;
+      timerMs?: number | null;
+    } = {},
+  ): Promise<boolean> {
+    const v = this.store.get().bots[botId];
+    if (!v || v.detail.kind !== 'futures_grid' || !this.controller) return false;
+    const bot = v.detail;
+    const move5m = v.move5m ?? 0;
+    this.patchBot(botId, { pending: 'pausing', lastError: null });
+    const r = await settle(
+      this.controller.pause(bot, {
+        keepTakeProfit: opts.keepTakeProfit ?? true,
+        keepStopLoss: opts.keepStopLoss ?? true,
+        action: opts.quick ? 'quick_pause' : 'pause',
+      }),
+    );
+    if (!r.ok) {
+      this.patchBot(botId, { pending: null, lastError: r.message });
+      this.toast(r.message, 'down');
+      navigator.vibrate?.([30, 60, 30]);
+      return false;
+    }
+    navigator.vibrate?.(40);
+    const ref = r.confirmedPrice ?? v.price ?? 0;
+    this.patchBot(botId, {
+      pending: null,
+      detail: r.detail ?? bot,
+      pausedAt: r.confirmedAt,
+      pausePriceLocal: ref,
+      pauseRecord:
+        ref > 0
+          ? { ...this.ledger.paused(botId, bot.grid, ref, r.confirmedAt ?? Date.now()) }
+          : v.pauseRecord,
+    });
+    this.activity(
+      'pause',
+      bot.symbol,
+      `${opts.quick ? 'Quick paused' : 'Paused'} at ${ref.toFixed(v.pricePrecision)}`,
+    );
+
+    let plan: ResumePlan | null = null;
+    const settings = this.store.get().settings;
+    let announce = (): void => this.toast(`Paused ${short(bot.symbol)}`, 'warn');
+    if (opts.quick) {
+      let lv;
+      try {
+        lv = quickPauseLevels(ref, opts.quick.offset, opts.quick.direction, v.pricePrecision, bot.grid);
+      } catch (e) {
+        // The pause itself worked; say plainly that auto-resume could not be armed.
+        this.toast(
+          `Paused ${short(bot.symbol)}, but auto-resume was not set: ${(e as Error).message}`,
+          'down',
+          { label: 'Set', botId, kind: 'edit_trigger' },
+          8_000,
+        );
+        return true;
+      }
+      plan = this.basePlan(botId, bot.symbol, ref, r.confirmedAt ?? Date.now(), 'quick_pause');
+      plan.price = { up: lv.up, down: lv.down, executor: 'device', antiWick: settings.antiWick };
+      plan.combine = 'price_only';
+      plan.askFirst = settings.askFirst;
+      if (settings.stochResume.enabled) this.applyStochDefaults(plan, move5m);
+      if (opts.timerMs) plan.timer = { at: Date.now() + opts.timerMs, mode: 'whichever_first' };
+      const levels = [
+        lv.up !== null ? `≥ ${lv.up.toFixed(v.pricePrecision)}` : null,
+        lv.down !== null ? `≤ ${lv.down.toFixed(v.pricePrecision)}` : null,
+      ]
+        .filter(Boolean)
+        .join(' / ');
+      announce = () =>
+        this.toast(
+          `Quick paused ${short(bot.symbol)} · resumes at ${levels}`,
+          'warn',
+          { label: 'Edit', botId, kind: 'edit_trigger' },
+          5_000,
+        );
+      // The controller already logged the pause; the levels are logged with the trigger.
+    } else if (opts.plan) {
+      plan = { ...this.basePlan(botId, bot.symbol, ref, r.confirmedAt ?? Date.now(), 'pause'), ...opts.plan };
+      if (opts.timerMs)
+        plan.timer = { at: Date.now() + opts.timerMs, mode: plan.timer?.mode ?? 'whichever_first' };
+    } else if (opts.timerMs) {
+      plan = this.basePlan(botId, bot.symbol, ref, r.confirmedAt ?? Date.now(), 'pause');
+      plan.timer = { at: Date.now() + opts.timerMs, mode: 'whichever_first' };
+      const mins = Math.round(opts.timerMs / 60_000);
+      announce = () => this.toast(`Paused ${short(bot.symbol)} · auto-resume in ${mins} min`, 'warn');
+    }
+    if (plan) await this.setPlan(botId, plan);
+    announce();
+    return true;
+  }
+
+  private basePlan(
+    botId: string,
+    symbol: string,
+    ref: number,
+    at: number,
+    source: ResumePlan['source'],
+  ): ResumePlan {
+    const s = this.store.get().settings;
+    return {
+      id: newId(),
+      botId,
+      symbol,
+      createdAt: Date.now(),
+      reference: { price: ref, confirmedAt: at },
+      combine: 'price_only',
+      minPauseMs: s.stochResume.minPauseMinutes * 60_000,
+      askFirst: s.askFirst,
+      source,
+      ...(s.stochResume.maxWaitHours
+        ? { maxWait: { ms: s.stochResume.maxWaitHours * 3_600_000, outcome: s.stochResume.maxWaitOutcome } }
+        : {}),
+    };
+  }
+
+  private applyStochDefaults(plan: ResumePlan, move5m: number): void {
+    const d = this.store.get().settings.stochResume;
+    plan.stoch = {
+      timeframes: d.timeframes,
+      required: d.required,
+      condition: d.condition === 'smart' ? smartDefaultCondition(move5m) : d.condition,
+      evaluate: d.evaluate,
+    };
+    plan.combine = plan.price ? d.combine : 'stoch_only';
+  }
+
+  quickDefaults(botId: string) {
+    const v = this.store.get().bots[botId]!;
+    return quickPauseDefaultFor(v.detail.symbol.replace(/_PERP$/, ''), this.store.get().settings.quickPause);
+  }
+
+  async quickPause(
+    botId: string,
+    override?: { offset: QuickPauseOffset; direction: Direction },
+  ): Promise<boolean> {
+    return this.pause(botId, { quick: override ?? this.quickDefaults(botId) });
+  }
+
+  /** Arm a resume plan. Plain price triggers go to Pionex; the rest is watched here. */
+  async setPlan(botId: string, plan: ResumePlan): Promise<{ ok: boolean; message: string }> {
+    const v = this.store.get().bots[botId];
+    if (!v || v.detail.kind !== 'futures_grid' || !this.controller)
+      return { ok: false, message: 'Unknown bot' };
+    const executor = priceExecutorFor(plan);
+    if (plan.price) plan.price = { ...plan.price, executor };
+    if (plan.price && executor === 'pionex') {
+      const r = await settle(
+        this.controller.resume(v.detail, {
+          triggerUp: plan.price.up,
+          triggerDown: plan.price.down,
+          pricePrecision: v.pricePrecision,
+        }),
+      );
+      if (!r.ok) {
+        this.toast(r.message, 'down');
+        // Fall back to watching on this device so the user's intent isn't lost.
+        plan.price = { ...plan.price, executor: 'device' };
+      }
+    } else if (v.detail.resumeTriggers.up || v.detail.resumeTriggers.down) {
+      // Moving from a Pionex-side trigger to a device-side plan: clear Pionex's.
+      await this.client?.cancelResumeTrigger(botId).catch(() => undefined);
+    }
+    this.plansStore[botId] = { plan, pausedAt: plan.reference?.confirmedAt ?? Date.now() };
+    await kvSet('plans', this.plansStore);
+    this.patchBot(botId, { plan: this.runtimeFor(plan, this.plansStore[botId]!.pausedAt) });
+    // A Pionex-side trigger was already logged by the controller when it was sent.
+    if (plan.price?.executor !== 'pionex' || plan.stoch || plan.timer)
+      void this.addAudit({
+        id: newId(),
+        ts: Date.now(),
+        botId,
+        symbol: v.detail.symbol,
+        action: 'set_trigger',
+        priceAtAction: v.price,
+        detail: {
+          source: plan.source,
+          combine: plan.combine,
+          up: plan.price?.up ?? null,
+          down: plan.price?.down ?? null,
+          executor: plan.price?.executor ?? 'device',
+          stoch: plan.stoch ? `${plan.stoch.timeframes.join('/')} ${plan.stoch.condition.kind}` : null,
+          timer: plan.timer ? new Date(plan.timer.at).toISOString() : null,
+        },
+        result: 'ok',
+      });
+    return { ok: true, message: 'Trigger set' };
+  }
+
+  private runtimeFor(plan: ResumePlan, pausedAt: number): PlanRuntime {
+    const st = this.store.get().settings;
+    const lv = { overbought: st.stoch.overbought, oversold: st.stoch.oversold };
+    const pionexOnly = plan.price?.executor === 'pionex' && !plan.stoch && !plan.timer;
+    return {
+      plan,
+      pausedAt,
+      priceWatcher:
+        plan.price && plan.price.executor === 'device'
+          ? new PriceTriggerWatcher(plan.price.up, plan.price.down, plan.price.antiWick)
+          : null,
+      stoch: plan.stoch ? new StochConditionTracker(plan.stoch, lv) : null,
+      status: pionexOnly ? 'pionex' : 'watching',
+      note: null,
+    };
+  }
+
+  private async restorePlans(): Promise<void> {
+    for (const [id, p] of Object.entries(this.plansStore)) {
+      const v = this.store.get().bots[id];
+      if (!v || v.detail.status !== 'paused') {
+        delete this.plansStore[id];
+        continue;
+      }
+      const rt = this.runtimeFor(p.plan, p.pausedAt);
+      // The app was closed: anything due while closed must ask, never resume late.
+      if (rt.status === 'watching') rt.note = 'Watching resumed when the app opened.';
+      this.patchBot(id, { plan: rt, pausedAt: p.pausedAt });
+    }
+    await kvSet('plans', this.plansStore);
+  }
+
+  async clearPlan(botId: string, cancelPionex = false): Promise<void> {
+    const v = this.store.get().bots[botId];
+    if (cancelPionex && v?.plan?.plan.price?.executor === 'pionex')
+      await this.client?.cancelResumeTrigger(botId).catch(() => undefined);
+    if (v?.plan && cancelPionex)
+      void this.addAudit({
+        id: newId(),
+        ts: Date.now(),
+        botId,
+        symbol: v.detail.symbol,
+        action: 'cancel_trigger',
+        priceAtAction: v.price,
+        detail: {},
+        result: 'ok',
+      });
+    delete this.plansStore[botId];
+    await kvSet('plans', this.plansStore);
+    this.patchBot(botId, { plan: null });
+  }
+
+  async resumeNow(botId: string): Promise<boolean> {
+    const v = this.store.get().bots[botId];
+    if (!v || v.detail.kind !== 'futures_grid' || !this.controller) return false;
+    this.patchBot(botId, { pending: 'resuming', lastError: null });
+    const r = await settle(this.controller.resume(v.detail, { reason: 'manual' }));
+    this.patchBot(botId, {
+      pending: null,
+      lastError: r.ok ? null : r.message,
+      ...(r.detail ? { detail: r.detail, pausedAt: null } : {}),
+    });
+    if (r.ok) {
+      navigator.vibrate?.(40);
+      this.toast(`Resumed ${short(v.detail.symbol)}`, 'up');
+      this.activity('resume', v.detail.symbol, 'Resumed');
+      await this.clearPlan(botId);
+    } else this.toast(r.message, 'down');
+    return r.ok;
+  }
+
+  async pauseAll(quick: boolean): Promise<{ botId: string; symbol: string; ok: boolean; message: string }[]> {
+    const s = this.store.get();
+    const out = [];
+    for (const id of s.order) {
+      const v = s.bots[id]!;
+      if (v.detail.kind !== 'futures_grid' || v.detail.status !== 'running') continue;
+      const ok = quick ? await this.quickPause(id) : await this.pause(id);
+      out.push({
+        botId: id,
+        symbol: v.detail.symbol,
+        ok,
+        message: ok ? 'Paused' : (this.store.get().bots[id]!.lastError ?? 'Failed'),
+      });
+    }
+    void this.addAudit({
+      id: newId(),
+      ts: Date.now(),
+      botId: '*',
+      symbol: '*',
+      action: 'pause_all',
+      priceAtAction: null,
+      detail: { quick, count: out.length, ok: out.filter((o) => o.ok).length },
+      result: out.every((o) => o.ok) ? 'ok' : 'error',
+    });
+    return out;
+  }
+
+  /** Candles for the chart sheet (read-only copy). */
+  candleSeries(symbol: string, tf: Timeframe) {
+    return [...(this.candles.get(symbol)?.[tf].series ?? [])];
+  }
+
+  /** Controls need a fresh confirmation when a real key is in use (spec: step-up). */
+  private pendingStepUp: (() => void) | null = null;
+
+  guarded(reason: string, action: () => void): void {
+    if (this.store.get().mode !== 'relay' || this.stepUpValid()) {
+      action();
+      return;
+    }
+    this.pendingStepUp = action;
+    this.open({ kind: 'step_up', reason });
+  }
+
+  completeStepUp(ok: boolean): void {
+    const a = this.pendingStepUp;
+    this.pendingStepUp = null;
+    this.open(null);
+    if (ok) {
+      this.grantStepUp();
+      a?.();
+    }
+  }
+
+  async signOut(): Promise<void> {
+    this.stop();
+    await forgetBackgroundKey().catch(() => undefined);
+    await kvSet('mode', null);
+    this.store.set({ ...initial, settings: this.store.get().settings, phase: 'onboarding' });
+  }
+
+  // ------------------------------------------------------------------ demo controls (mock only)
+
+  injectMove(symbol: string, pct: number, seconds: number): void {
+    this.mock?.injectMove(symbol, pct, seconds);
+    this.toast(
+      `Demo: ${pct > 0 ? 'spike' : 'dip'} ${pct > 0 ? '+' : ''}${pct}% on ${short(symbol)} over ${seconds}s`,
+      'neutral',
+    );
+  }
+
+  // ------------------------------------------------------------------ settings, UI state
+
+  async updateSettings(patch: Partial<Settings>): Promise<void> {
+    const settings = { ...this.store.get().settings, ...patch };
+    this.store.set({ settings });
+    applyTheme(settings.theme);
+    await kvSet('settings', settings);
+    if (patch.spike || patch.perSymbolSpike)
+      for (const sym of this.symbols())
+        this.spikes.set(sym, new SpikeDetector(sym, this.spikeThresholds(sym)));
+  }
+
+  setTab(tab: Tab): void {
+    this.store.set({ tab, sheet: null });
+  }
+
+  open(sheet: Sheet | null): void {
+    this.store.set({ sheet });
+  }
+
+  toast(text: string, tone: Toast['tone'] = 'neutral', action?: Toast['action'], ms = 3_500): void {
+    this.store.set({
+      toast: { id: newId(), text, tone, until: Date.now() + ms, ...(action ? { action } : {}) },
+    });
+  }
+
+  dismissToast(): void {
+    this.store.set({ toast: null });
+  }
+
+  // ------------------------------------------------------------------ logs
+
+  private async addAudit(e: AuditEntry): Promise<void> {
+    this.store.set((s) => ({ audit: [e, ...s.audit].slice(0, 2_000) }));
+    await (await db()).put('audit', e);
+  }
+
+  private raise(type: AlertType, symbol: string | null, title: string, body: string, extraKey = ''): void {
+    if (!this.dedupe.shouldSend(type, symbol, Date.now(), extraKey)) return;
+    const rec: AlertRecord = { id: newId(), ts: Date.now(), type, symbol, title, body };
+    this.store.set((s) => ({ alerts: [rec, ...s.alerts].slice(0, 1_000) }));
+    void (async () => (await db()).put('alerts', rec))();
+    this.activity('alert', symbol, title);
+    if (
+      this.store.get().settings.notifications &&
+      'Notification' in window &&
+      Notification.permission === 'granted' &&
+      document.visibilityState !== 'visible'
+    ) {
+      new Notification(title, { body, tag: `${type}:${symbol ?? ''}` });
+    }
+  }
+
+  private activity(kind: ActivityItem['kind'], symbol: string | null, text: string): void {
+    this.store.set((s) => ({
+      activity: [{ id: newId(), ts: Date.now(), kind, symbol, text }, ...s.activity].slice(0, 200),
+    }));
+  }
+
+  private patchBot(id: string, patch: Partial<BotView>): void {
+    this.store.set((s) => (s.bots[id] ? { bots: { ...s.bots, [id]: { ...s.bots[id]!, ...patch } } } : {}));
+  }
+
+  private patchBots(fn: (v: BotView, id: string) => Partial<BotView>): void {
+    this.store.set((s) => {
+      const bots = { ...s.bots };
+      for (const id of s.order) {
+        const p = fn(bots[id]!, id);
+        if (Object.keys(p).length) bots[id] = { ...bots[id]!, ...p };
+      }
+      return { bots };
+    });
+  }
+
+  yesterdayApr(v: BotView): number | null {
+    const y = v.yesterday;
+    if (!y) return null;
+    const ts = Date.now() - 86_400_000;
+    return finalDayApr(
+      y.gridProfitNow - y.gridProfitStart,
+      y.investment,
+      dayLengthMs(ts, this.store.get().settings.dayBoundary, TZ),
+    );
+  }
+}
+
+let lastInteraction = Date.now();
+if (typeof window !== 'undefined') {
+  for (const ev of ['pointerdown', 'keydown', 'touchstart'])
+    window.addEventListener(ev, () => (lastInteraction = Date.now()), { passive: true });
+}
+
+type ControlResult = Awaited<ReturnType<PauseController['pause']>>;
+
+/** A refused double tap or an unexpected throw becomes a normal failed result, so no card stays stuck on "Pausing…". */
+async function settle(p: Promise<ControlResult>): Promise<ControlResult> {
+  try {
+    return await p;
+  } catch (e) {
+    const dup = e instanceof Error && e.name === 'DuplicateActionError';
+    return {
+      ok: false,
+      confirmedPrice: null,
+      confirmedAt: null,
+      message: dup ? 'Already done a moment ago. Wait a second and try again.' : (e as Error).message,
+    };
+  }
+}
+
+export function short(symbol: string): string {
+  return symbol.replace(/_USDT(_PERP)?$/, '').replace(/_PERP$/, '');
+}
+
+export function applyTheme(t: Settings['theme']): void {
+  const dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+
+export const TIMEZONE = TZ;
+export const engine = new Engine();

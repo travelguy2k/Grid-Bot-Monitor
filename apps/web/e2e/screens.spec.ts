@@ -1,0 +1,90 @@
+import { expect, test } from '@playwright/test';
+import { hold, openDemo } from './helpers';
+
+/** Phone-first screenshots: 360 / 390 / 430 wide, dark and light, plus 130% text. */
+const WIDTHS = [360, 390, 430];
+const OUT = 'e2e/screenshots';
+
+for (const width of WIDTHS) {
+  for (const theme of ['dark', 'light'] as const) {
+    test(`overview ${width}px ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await openDemo(page, theme);
+      await page.screenshot({ path: `${OUT}/overview-${width}-${theme}.png` });
+      // Nothing may overflow sideways on a phone.
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+      // Touch targets: every visible button is at least 32px tall (primary controls are 48+).
+      const small = await page.evaluate(
+        () =>
+          [...document.querySelectorAll('main button')]
+            .map((b) => b.getBoundingClientRect())
+            .filter((r) => r.width > 0 && r.height > 0 && r.height < 32).length,
+      );
+      expect(small).toBe(0);
+    });
+  }
+}
+
+test('large text (130%) at 390px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  await page.addStyleTag({ content: 'html { font-size: 130% !important; } body { zoom: 1.3; }' });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUT}/overview-390-text130.png` });
+});
+
+test('every tab renders at 390px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  for (const tab of ['bots', 'history', 'alerts', 'settings'] as const) {
+    await page.getByTestId(`tab-${tab}`).click();
+    await expect(page.getByTestId(tab)).toBeVisible();
+    await page.screenshot({ path: `${OUT}/tab-${tab}-390.png` });
+  }
+});
+
+test('pause sheet, quick pause with undo-able toast, then resume', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  await page.getByTestId('pause-XRP').click();
+  await expect(page.getByTestId('pause-sheet')).toBeVisible();
+  await page.getByRole('button', { name: 'Price', exact: true }).click();
+  await page.getByRole('button', { name: '±1%' }).click();
+  await expect(page.getByTestId('plan-summary')).toContainText('Pionex watches it');
+  await page.screenshot({ path: `${OUT}/sheet-pause-390.png` });
+  await page.keyboard.press('Escape');
+
+  await hold(page, 'quick-XRP');
+  await expect(page.getByTestId('toast')).toContainText('Quick paused XRP', { timeout: 15_000 });
+  await expect(page.getByTestId('paused-panel')).toBeVisible();
+  await expect(page.getByTestId('bot-card-XRP').getByTestId('paused-counter')).toBeVisible();
+  await page.screenshot({ path: `${OUT}/quick-paused-390.png` });
+
+  await page.getByTestId('resume-XRP').click();
+  await expect(page.getByTestId('resume-sheet')).toBeVisible();
+  await page.screenshot({ path: `${OUT}/sheet-resume-390.png` });
+  await hold(page, 'confirm-resume');
+  await expect(page.getByTestId('bot-card-XRP').getByText('Running')).toBeVisible({ timeout: 15_000 });
+});
+
+test('a short tap never pauses', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  await hold(page, 'quick-XRP', 120);
+  // A tap opens the options sheet instead of pausing.
+  await expect(page.getByTestId('quick-sheet')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(3_500);
+  await expect(page.getByTestId('bot-card-XRP').getByText('Running')).toBeVisible();
+});
+
+test('widget previews', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  await page.getByTestId('tab-settings').click();
+  await page.getByTestId('widgets').scrollIntoViewIfNeeded();
+  await page.getByTestId('widgets').screenshot({ path: `${OUT}/widgets-android.png` });
+  await page.getByRole('radio', { name: 'macOS' }).click();
+  await page.getByTestId('widgets').screenshot({ path: `${OUT}/widgets-mac.png` });
+});

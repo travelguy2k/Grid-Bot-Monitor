@@ -1,0 +1,93 @@
+# GridWatch
+
+Monitor your Pionex grid bots and pause/resume Futures Grid bots fast during price spikes and dips.
+Phone-first, widget-first. **Your API key never leaves your device**, and whoever hosts the app
+can't see your bots, balances or actions.
+
+> Status: **Phase 2 done**: the shared `core` package and the phone-first web app (demo mode, or your
+> real key through the personal relay). Next: Phase 3, the optional push service. Name "GridWatch" is a placeholder in `packages/core/src/config.ts`.
+
+## Trust model in one paragraph
+
+Requests are signed on your device and sent from your device straight to Pionex. There are no
+accounts, no user database and no analytics. The hosting server only serves static files and an
+optional anonymous price-alert service that uses public market data. The app can send exactly
+four kinds of write request (futures grid pause/resume and their dry-run checks), enforced in
+`packages/core/src/pionex/allowlist.ts` before any request is built. See `PRIVACY.md` and `SECURITY.md`.
+
+## Important Pionex facts (Phase 0, Dec 2026)
+
+- **Browsers can't call Pionex.** No CORS headers, and the price WebSocket rejects browser origins.
+  The Android and macOS apps are the full clients. The browser version runs in mock mode, or
+  against your real key through the optional localhost-only [personal relay](tools/personal-relay/README.md).
+- Pause/resume needs the **Bot trading** key permission. There's nothing narrower, and it also
+  allows creating/cancelling bots, which is why the app-side allowlist matters.
+- Pionex can **resume a paused futures grid at a price on its own servers**. GridWatch uses that for
+  plain price triggers and Quick Pause, so they work while your phone sleeps.
+- There's **no bot fill history** endpoint. Daily grid counts come from snapshots, so history starts
+  when the app first sees a bot.
+
+Full report: [`phase0/PHASE0-REPORT.md`](phase0/PHASE0-REPORT.md).
+
+## Layout
+
+```
+packages/core     platform-neutral TypeScript: Pionex client, signing, allowlist, grid maths,
+                  gauge model, spike detector, Stoch RSI, triggers, stats, events, mock Pionex
+tools/personal-relay   optional localhost-only relay for the browser version (Node 22, no deps)
+apps/web          phone-first PWA: React 19, Vite, Tailwind v4 (Phase 2)
+apps/             push-service (Phase 3), android (Phase 5), macos (Phase 6) to come
+deploy/           local, Hostinger VPS and self-host bundles (Phase 4)
+phase0/           Pionex API findings and the CORS test page
+```
+
+## Develop
+
+Needs Node 22+ and pnpm 10.
+
+```sh
+pnpm install
+pnpm test        # Vitest in packages/core
+pnpm typecheck
+pnpm lint
+pnpm relay       # optional personal relay on 127.0.0.1:8788
+pnpm dev         # web app on http://localhost:5173 (open the demo, or connect a key via the relay)
+pnpm build       # production build with the strict CSP, in apps/web/dist
+pnpm e2e         # Playwright: screenshots at 360/390/430 px, flows, privacy checks
+```
+
+Screenshots from the last test run are in `apps/web/e2e/screenshots/`.
+
+## Web app (Phase 2)
+
+- **Overview**: total equity and today's change, APR / grids / funding / running stats (tap any
+  for its definition), a swipeable row of 270° grid gauges with Stoch RSI rings, a card per bot,
+  recent activity, and demo controls to simulate spikes and dips.
+- **Pause** (hold 1 s; tap for options): keep TP/SL, and optionally auto-resume on price, Stoch RSI,
+  a timer, or a mix. Plain price levels are sent to Pionex so they work with the app closed.
+- **Quick Pause** (hold 1 s): pause now, resume at ± an offset from the confirmed pause price.
+  Defaults are percent (XRP ±1.6%, BTC −1.2%, others ±1.5%); a fixed price offset is still available, up / down / either.
+- **Resume** (hold 1 s), trigger editor, drag the flags on a paused bot's gauge, pause-all.
+- **Bots, History** (control log with CSV export, daily rows, equity and drawdown), **Alerts**,
+  **Settings** (theme, gauges, Stoch RSI mode, anti-wick, ask-first, day boundary, auto-lock,
+  encrypted settings backup, widget previews, erase all).
+- **Real key**: the secret is encrypted on the device with Argon2id + AES-GCM from your
+  passphrase; the app locks after inactivity and asks for the passphrase again before controls
+  (step-up). The browser version reaches Pionex only through your own localhost relay.
+
+## Mock mode
+
+`@gridwatch/core/mock` is a fake Pionex speaking the same JSON: two futures grids (XRP long 5x,
+BTC neutral 3x geometric) and one spot grid (ETH), live prices with injectable spikes and dips
+(`injectMove`), grid fills, funding every 8h, and pause/resume with realistic delay, Pionex-side
+resume triggers and optional failures (`failureRate`), plus a read-only-key mode. The real client
+runs against it unchanged, so the whole product can be demoed without a key.
+
+## Shared test vectors
+
+`packages/core/test/vectors/signing-vectors.json` holds the signing vectors from Pionex's docs.
+The Swift and Kotlin ports in Phases 5–6 must pass the same file.
+
+## Licence
+
+MIT. See `LICENSE`.

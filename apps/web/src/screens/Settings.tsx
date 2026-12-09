@@ -1,0 +1,351 @@
+import { useRef, useState } from 'react';
+import { APP_NAME } from '@gridwatch/core';
+import { engine } from '../engine/engine';
+import type { Settings as S } from '../engine/settings';
+import { useStore } from '../engine/store';
+import { exportBackup, importBackup } from '../engine/vault';
+import { wipeAll } from '../platform/db';
+import { Button, Card, Label, Segmented, Toggle } from '../ui/primitives';
+import { WidgetMockups } from '../widgets/WidgetMockups';
+
+export function Settings() {
+  const s = useStore(engine.store, (x) => x.settings);
+  const mode = useStore(engine.store, (x) => x.mode);
+  const label = useStore(engine.store, (x) => x.profileLabel);
+  const set = (p: Partial<S>) => void engine.updateSettings(p);
+  const [pass, setPass] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const [confirmWipe, setConfirmWipe] = useState(false);
+  return (
+    <div className="space-y-3" data-testid="settings">
+      <Card className="p-4">
+        <Label>Account</Label>
+        <div className="mt-1 flex items-center justify-between">
+          <div>
+            <div className="text-[15px] font-medium">{label ?? '—'}</div>
+            <div className="text-[12px] text-muted">
+              {mode === 'mock'
+                ? 'Demo data. Nothing leaves this device.'
+                : 'Requests are signed here and sent to Pionex through your own relay.'}
+            </div>
+          </div>
+          {mode === 'relay' && (
+            <Button tone="ghost" onClick={() => engine.lock()}>
+              Lock
+            </Button>
+          )}
+        </div>
+        <Button className="mt-3 w-full" onClick={() => void engine.signOut()}>
+          {mode === 'mock' ? 'Leave demo' : 'Switch account'}
+        </Button>
+      </Card>
+
+      <Card className="p-4">
+        <Label>Appearance</Label>
+        <div className="mt-2">
+          <Segmented
+            value={s.theme}
+            onChange={(theme) => set({ theme })}
+            label="Theme"
+            options={[
+              { value: 'dark', label: 'Dark' },
+              { value: 'light', label: 'Light' },
+              { value: 'system', label: 'System' },
+            ]}
+          />
+        </div>
+        <Toggle
+          checked={s.showGaugeCluster}
+          onChange={(showGaugeCluster) => set({ showGaugeCluster })}
+          label="Gauge row on Overview"
+        />
+        <div className="mt-1 mb-2">
+          <div className="mb-1 text-[13px] text-muted">Gauge on bot cards</div>
+          <Segmented
+            size="sm"
+            value={s.gaugeDefault}
+            onChange={(gaugeDefault) => set({ gaugeDefault })}
+            label="Gauge on bot cards"
+            options={[
+              { value: 'shown', label: 'All' },
+              { value: 'running_futures', label: 'Running futures' },
+              { value: 'hidden', label: 'None' },
+            ]}
+          />
+        </div>
+        <Toggle
+          checked={s.showStoch}
+          onChange={(showStoch) => set({ showStoch })}
+          label="Stoch RSI chips on cards"
+        />
+      </Card>
+
+      <Card className="p-4" data-testid="backdrop-settings">
+        <Label>Indicators on gauges</Label>
+        <Toggle
+          checked={s.gaugeStochArc}
+          onChange={(gaugeStochArc) => set({ gaugeStochArc })}
+          label="Stoch RSI arc inside the gauge"
+          hint="0 at the left end, 100 at the right. Green below 15, red above 85."
+        />
+        <Toggle
+          checked={s.gaugeMacdArc}
+          onChange={(gaugeMacdArc) => set({ gaugeMacdArc })}
+          label="MACD arc inside the gauge"
+          hint="Centred at the top: swings right in green when MACD is above its signal, left in red when below."
+        />
+        <div className="mt-1 mb-3">
+          <div className="mb-1 text-[13px] text-muted">Arc timeframe</div>
+          <Segmented
+            size="sm"
+            value={s.gaugeStochArcTf}
+            onChange={(gaugeStochArcTf) => set({ gaugeStochArcTf })}
+            label="Arc timeframe"
+            options={[
+              { value: '5m', label: '5m' },
+              { value: '15m', label: '15m' },
+              { value: '1h', label: '1h' },
+            ]}
+          />
+        </div>
+        <div className="text-[13px] font-medium">Chart behind the gauge</div>
+        <p className="mt-0.5 text-[12px] text-muted">
+          Faint chart from the gauge down to the Stoch chips. Stoch RSI and MACD share one band.
+        </p>
+        <Toggle
+          checked={s.indicatorBackdrop.stoch}
+          onChange={(stoch) => set({ indicatorBackdrop: { ...s.indicatorBackdrop, stoch } })}
+          label="Stoch RSI (%K and %D)"
+        />
+        <Toggle
+          checked={s.indicatorBackdrop.macd}
+          onChange={(macd) => set({ indicatorBackdrop: { ...s.indicatorBackdrop, macd } })}
+          label="MACD (12, 26, 9)"
+        />
+        <Toggle
+          checked={s.indicatorBackdrop.bollinger}
+          onChange={(bollinger) => set({ indicatorBackdrop: { ...s.indicatorBackdrop, bollinger } })}
+          label="Bollinger Bands (20, 2)"
+        />
+        <div className="mt-1">
+          <div className="mb-1 text-[13px] text-muted">Timeframe</div>
+          <Segmented
+            size="sm"
+            value={s.indicatorBackdrop.timeframe}
+            onChange={(timeframe) => set({ indicatorBackdrop: { ...s.indicatorBackdrop, timeframe } })}
+            label="Indicator timeframe"
+            options={[
+              { value: '5m', label: '5m' },
+              { value: '15m', label: '15m' },
+              { value: '1h', label: '1h' },
+            ]}
+          />
+        </div>
+      </Card>
+
+      <Card className="p-4">
+        <Label>Stoch RSI</Label>
+        <p className="mt-1 text-[12px] text-muted">
+          RSI {s.stoch.rsiLength} · Stoch {s.stoch.stochLength} · %K {s.stoch.kSmoothing} · %D{' '}
+          {s.stoch.dSmoothing} · OB {s.stoch.overbought} / OS {s.stoch.oversold} (TradingView defaults)
+        </p>
+        <div className="mt-2">
+          <Segmented
+            size="sm"
+            value={s.stochMode}
+            onChange={(stochMode) => set({ stochMode })}
+            label="Reading"
+            options={[
+              { value: 'live', label: 'Live (forming candle)' },
+              { value: 'closed', label: 'Closed candles only' },
+            ]}
+          />
+        </div>
+      </Card>
+
+      <Card className="p-4">
+        <Label>Pause and resume</Label>
+        <Toggle
+          checked={s.askFirst}
+          onChange={(askFirst) => set({ askFirst })}
+          label="Ask before any auto-resume"
+          hint="Device-side triggers send a reminder instead of resuming."
+        />
+        <div className="mb-2">
+          <div className="mb-1 text-[13px] text-muted">Default anti-wick</div>
+          <Segmented
+            size="sm"
+            label="Default anti-wick"
+            value={s.antiWick.mode}
+            onChange={(m) =>
+              set({
+                antiWick:
+                  m === 'hold'
+                    ? { mode: 'hold', ms: 30_000 }
+                    : m === 'none'
+                      ? { mode: 'none' }
+                      : { mode: 'candle_close_1m' },
+              })
+            }
+            options={[
+              { value: 'none', label: 'Instant' },
+              { value: 'hold', label: 'Hold 30s' },
+              { value: 'candle_close_1m', label: '1m close' },
+            ]}
+          />
+        </div>
+        <Toggle
+          checked={s.stochResume.enabled}
+          onChange={(enabled) => set({ stochResume: { ...s.stochResume, enabled } })}
+          label="Add Stoch RSI to Quick Pause"
+          hint="Smart default: after a spike up, resume when 5m %K falls out of overbought (and the reverse)."
+        />
+        <p className="mt-1 text-[12px] text-faint">
+          Quick Pause default: {s.quickPause.global.offset.value}
+          {s.quickPause.global.offset.kind === 'pct' ? '%' : ''} {s.quickPause.global.direction}. Per-symbol
+          defaults: {Object.keys(s.quickPause.perSymbol).join(', ') || 'none'}. Change them from the Quick
+          Pause sheet.
+        </p>
+      </Card>
+
+      <Card className="p-4">
+        <Label>Stats</Label>
+        <div className="mt-2">
+          <Segmented
+            size="sm"
+            value={s.dayBoundary}
+            onChange={(dayBoundary) => set({ dayBoundary })}
+            label="Day starts at"
+            options={[
+              { value: 'local', label: 'Local midnight' },
+              { value: 'utc', label: 'UTC midnight' },
+            ]}
+          />
+        </div>
+        <Toggle
+          checked={s.excludePaused}
+          onChange={(excludePaused) => set({ excludePaused })}
+          label="Averages count only running time"
+        />
+      </Card>
+
+      {mode === 'relay' && (
+        <Card className="p-4">
+          <Label>Security</Label>
+          <div className="mt-2 mb-2">
+            <div className="mb-1 text-[13px] text-muted">Auto-lock</div>
+            <Segmented
+              size="sm"
+              value={String(s.autoLockMinutes)}
+              onChange={(x) => set({ autoLockMinutes: Number(x) })}
+              label="Auto-lock"
+              options={[
+                { value: '5', label: '5m' },
+                { value: '15', label: '15m' },
+                { value: '60', label: '1h' },
+              ]}
+            />
+          </div>
+          <label className="block text-[13px] text-muted">
+            Personal relay address
+            <input
+              defaultValue={s.relayUrl}
+              onBlur={(e) => set({ relayUrl: e.target.value.trim() })}
+              className="num mt-1 h-11 w-full rounded-xl border border-border-strong bg-surface-2 px-3 text-[13px] text-text"
+            />
+          </label>
+        </Card>
+      )}
+
+      <Card className="p-4">
+        <Label>Backup</Label>
+        <p className="mt-1 text-[12px] text-muted">
+          Settings and resume plans, encrypted with a passphrase. Your API key is never in the backup.
+        </p>
+        <input
+          type="password"
+          value={pass}
+          onChange={(e) => setPass(e.target.value)}
+          placeholder="Backup passphrase"
+          className="mt-2 h-11 w-full rounded-xl border border-border-strong bg-surface-2 px-3"
+          aria-label="Backup passphrase"
+        />
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <Button
+            disabled={pass.length < 8}
+            onClick={async () => {
+              const blob = await exportBackup(pass);
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `${APP_NAME.toLowerCase()}-backup.json`;
+              a.click();
+              setMsg('Backup saved.');
+            }}
+          >
+            Export
+          </Button>
+          <Button disabled={pass.length < 8} onClick={() => file.current?.click()}>
+            Import
+          </Button>
+        </div>
+        <input
+          ref={file}
+          type="file"
+          accept="application/json"
+          className="hidden"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (f)
+              setMsg(
+                (await importBackup(f, pass)) ? 'Backup restored.' : 'Wrong passphrase or not a backup file.',
+              );
+          }}
+        />
+        {msg && <p className="mt-2 text-[12px] text-muted">{msg}</p>}
+      </Card>
+
+      <Card className="p-4">
+        <Label>Widgets</Label>
+        <p className="mt-1 mb-3 text-[12px] text-muted">
+          Preview of the Android and Mac widgets. Widgets only show data; they can never pause or resume.
+        </p>
+        <WidgetMockups />
+      </Card>
+
+      <Card className="p-4">
+        <Label>Privacy</Label>
+        <p className="mt-1 text-[12px] text-muted">
+          No accounts, no analytics, no tracking. This app only talks to Pionex (through your relay on this
+          computer) and, if you turn it on, a push service you run. Your key never leaves this device in any
+          form except as a request signature.
+        </p>
+        {confirmWipe ? (
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <Button tone="ghost" onClick={() => setConfirmWipe(false)}>
+              Keep data
+            </Button>
+            <Button
+              tone="down"
+              onClick={async () => {
+                engine.stop();
+                await wipeAll();
+                location.reload();
+              }}
+            >
+              Erase everything
+            </Button>
+          </div>
+        ) : (
+          <Button tone="ghost" className="mt-3 w-full text-down" onClick={() => setConfirmWipe(true)}>
+            Erase all data on this device…
+          </Button>
+        )}
+      </Card>
+      <p className="pb-2 text-center text-[11px] text-faint">
+        {APP_NAME} · open source (MIT) · not affiliated with Pionex
+      </p>
+    </div>
+  );
+}

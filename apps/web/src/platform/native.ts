@@ -1,0 +1,83 @@
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
+import { isAllowedUrl, type HttpRequest, type HttpResponse, type Transport } from '@gridwatch/core';
+
+/**
+ * Native shells (the Android app today, the Mac app later) can call Pionex directly: no CORS, no
+ * relay. Requests still pass the same endpoint allowlist before they leave the device.
+ */
+export function isNative(): boolean {
+  return Capacitor.isNativePlatform();
+}
+
+export function nativeTransport(): Transport {
+  return {
+    async request(req: HttpRequest): Promise<HttpResponse> {
+      if (!isAllowedUrl(req.method, req.url)) throw new Error(`Blocked: ${req.method} ${req.url}`);
+      const res = await CapacitorHttp.request({
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        ...(req.body !== undefined ? { data: req.body } : {}),
+        // Keep the body as the exact string that was signed, and read the reply as text.
+        responseType: 'text',
+        shouldEncodeUrlParams: false,
+      });
+      const body = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
+      return { status: res.status, body };
+    },
+  };
+}
+
+/** One bot as the home-screen widget shows it. Written by the app, refreshed by the background job. */
+export interface WidgetBot {
+  id: string;
+  kind: string;
+  symbol: string;
+  short: string;
+  status: string;
+  price: number | null;
+  precision: number;
+  todayProfit: number | null;
+  /** Grid profit at the start of today (the background job subtracts it to get today's profit). */
+  dayStartGridProfit: number | null;
+  gridProfit: number | null;
+  /** Completed grids (Pionex exchangeOrderPairedCount): now, and at the start of today. */
+  completedGrids: number | null;
+  dayStartGrids: number | null;
+  gridsToday: number | null;
+  grid: { lower: number; upper: number; rows: number; mode: string } | null;
+}
+
+export interface WidgetSnapshot {
+  ts: number;
+  dayKey: string;
+  equity: number | null;
+  todayPnl: number | null;
+  bots: WidgetBot[];
+}
+
+interface GridWatchNativePlugin {
+  saveCredentials(o: { key: string; secret: string }): Promise<void>;
+  clearCredentials(): Promise<void>;
+  hasCredentials(): Promise<{ value: boolean }>;
+  writeSnapshot(o: { json: string }): Promise<void>;
+  refreshNow(): Promise<void>;
+}
+
+const Native = registerPlugin<GridWatchNativePlugin>('GridWatchNative');
+
+/** Lets the background job and widget read bots (read-only GETs) while the app is closed. */
+export async function shareKeyWithBackground(key: string, secret: string): Promise<void> {
+  if (!isNative()) return;
+  await Native.saveCredentials({ key, secret });
+}
+
+export async function forgetBackgroundKey(): Promise<void> {
+  if (!isNative()) return;
+  await Native.clearCredentials();
+}
+
+export async function writeWidgetSnapshot(s: WidgetSnapshot): Promise<void> {
+  if (!isNative()) return;
+  await Native.writeSnapshot({ json: JSON.stringify(s) });
+}

@@ -1,0 +1,777 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  dialWindow,
+  gaugeModel,
+  gridCoordinate,
+  levelAt,
+  type GridParams,
+  type StochRsiReading,
+} from '@gridwatch/core';
+import { fmt4, fmtPrice } from './format';
+
+export interface GaugeTrigger {
+  side: 'up' | 'down';
+  price: number;
+  pending: boolean; // anti-wick countdown running
+  holdProgress?: number; // 0..1
+}
+
+export interface GridGaugeProps {
+  grid: GridParams;
+  price: number | null;
+  price15mAgo: number | null;
+  prevPrice: number | null;
+  velocityPct: number;
+  thresholdPct: number;
+  precision: number;
+  paused: boolean;
+  stale: boolean;
+  crossed?: { direction: 'up' | 'down'; level: number; ts: number } | null;
+  triggers?: GaugeTrigger[];
+  stoch?: Partial<Record<'5m' | '15m' | '1h', StochRsiReading | null>>;
+  stochTarget?: { tf: '5m' | '15m' | '1h'; level: number } | null;
+  showStoch?: boolean;
+  /** Timeframe whose Stoch RSI %K is drawn as an inner arc (0 left … 100 right); null hides it. */
+  stochArcTf?: '5m' | '15m' | '1h' | null;
+  /** MACD histogram scaled to −1…1 for the innermost arc; undefined hides it, null shows a warming-up track. */
+  macdValue?: number | null;
+  size?: 'full' | 'compact';
+  /** Small figure drawn at the top of the dial, inside the outer ring (e.g. grids completed today). */
+  topStat?: { value: string; label: string } | null;
+  /** What the dial's centre shows: the price, or the distance to the nearer grid line (default 'price'). */
+  center?: 'price' | 'next';
+  /** Largest width in CSS pixels; the drawing scales up to it (defaults to its natural width). */
+  maxWidth?: number;
+  onDragTrigger?: (side: 'up' | 'down', price: number) => void;
+  onHubLongPress?: () => void;
+}
+
+// Half circle: left end (180°) → top (270°) → right end (360°), clockwise from +x in screen space.
+const START = 180;
+const SWEEP = 180;
+
+function polar(cx: number, cy: number, r: number, deg: number): [number, number] {
+  const a = (deg * Math.PI) / 180;
+  return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+}
+
+/** Neutral 15–85; below 15 shades to green and above 85 to red, fully saturated at 0 / 100. */
+export function stochArcColor(k: number | null): string {
+  if (k === null) return 'var(--text-faint)';
+  if (k > 85) {
+    const t = Math.round(35 + 65 * ((k - 85) / 15));
+    return `color-mix(in srgb, var(--down) ${t}%, var(--text-muted))`;
+  }
+  if (k < 15) {
+    const t = Math.round(35 + 65 * ((15 - k) / 15));
+    return `color-mix(in srgb, var(--up) ${t}%, var(--text-muted))`;
+  }
+  return 'var(--text-muted)';
+}
+
+function arc(cx: number, cy: number, r: number, from: number, to: number): string {
+  const [x1, y1] = polar(cx, cy, r, from);
+  const [x2, y2] = polar(cx, cy, r, to);
+  const large = Math.abs(to - from) > 180 ? 1 : 0;
+  return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+}
+
+const zoneColor = (r: StochRsiReading | null | undefined) =>
+  !r
+    ? 'var(--text-faint)'
+    : r.zone === 'overbought'
+      ? 'var(--down)'
+      : r.zone === 'oversold'
+        ? 'var(--up)'
+        : 'var(--text-muted)';
+
+/** Spring-animated value (slight overshoot); jumps without bounce under reduced motion. */
+function useSpring(target: number, snapKey: number): number {
+  const [v, setV] = useState(target);
+  const state = useRef({ x: target, vel: 0 });
+  const lastKey = useRef(snapKey);
+  const reduce =
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  useEffect(() => {
+    // The dial flipped to a new window: jump straight there instead of sweeping across.
+    if (reduce || lastKey.current !== snapKey) {
+      lastKey.current = snapKey;
+      state.current = { x: target, vel: 0 };
+      setV(target);
+      return;
+    }
+    let raf = 0;
+    let last = performance.now();
+    let acc = 0;
+    const step = (t: number) => {
+      const dt = Math.min(0.05, (t - last) / 1000);
+      last = t;
+      const s = state.current;
+      const k = 120;
+      const c = 14;
+      s.vel += (k * (target - s.x) - c * s.vel) * dt;
+      s.x += s.vel * dt;
+      acc += dt;
+      if (acc >= 0.1) {
+        acc = 0;
+        setV(s.x); // ~10 fps redraws
+      }
+      if (Math.abs(target - s.x) > 0.0005 || Math.abs(s.vel) > 0.0005) raf = requestAnimationFrame(step);
+      else setV(target);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target, reduce, snapKey]);
+  return v;
+}
+
+/** How long BUY / SELL flashes in the dial after the price reaches a grid line. */
+const FILL_FLASH_MS = 5_000;
+
+export function GridGauge(p: GridGaugeProps) {
+  const full = p.size !== 'compact';
+  // Geometry. Everything is drawn in the SVG so it scales together.
+  const W = full ? 260 : 150;
+  const R = full ? 96 : 58;
+  const cx = W / 2;
+  const cy = full ? 124 : 66;
+  const stroke = full ? 9 : 6;
+  // Price and grid label sit inside the dial now, so the drawing ends just under the arc's base.
+  const H = full ? (p.showStoch ? cy + 66 : cy + 22) : p.showStoch ? cy + 46 : cy + 16;
+  const price = p.price ?? (p.grid.lower + p.grid.upper) / 2;
+  // Odometer window: three lines centred on the current grid line; it steps one grid on a fill.
+  // Keyed by the grid's values: each poll brings a new (equal) grid object.
+  const gridKey = `${p.grid.lower}|${p.grid.upper}|${p.grid.rows}|${p.grid.mode}`;
+  const windowRef = useRef<{ key: string; start: number } | null>(null);
+  const prevStart = windowRef.current?.key === gridKey ? windowRef.current.start : null;
+  const start = dialWindow(p.grid, price, prevStart);
+  windowRef.current = { key: gridKey, start };
+  // A one-grid step of the dial means a line was reached: up fills a sell, down fills a buy.
+  const fillRef = useRef<{ side: 'BUY' | 'SELL'; ts: number } | null>(null);
+  if (prevStart !== null && Math.abs(start - prevStart) === 1) {
+    fillRef.current = { side: start > prevStart ? 'SELL' : 'BUY', ts: Date.now() };
+  }
+  const fill = fillRef.current && Date.now() - fillRef.current.ts < FILL_FLASH_MS ? fillRef.current : null;
+  const [, setFlashTick] = useState(0);
+  const fillTs = fillRef.current?.ts ?? 0;
+  useEffect(() => {
+    const left = fillTs + FILL_FLASH_MS - Date.now();
+    if (left <= 0) return;
+    const id = window.setTimeout(() => setFlashTick((n) => n + 1), left + 20);
+    return () => clearTimeout(id);
+  }, [fillTs]);
+  const m = gaugeModel(p.grid, price, p.price15mAgo, p.prevPrice, p.velocityPct, p.thresholdPct, start);
+  // Needle colour: neutral at the centre, greener toward the buy level, redder toward the sell level.
+  const leanPct = Math.round(Math.min(1, Math.abs(m.lean)) * 100);
+  const needleColor =
+    m.lean < 0
+      ? `color-mix(in srgb, var(--up) ${leanPct}%, var(--text))`
+      : `color-mix(in srgb, var(--down) ${leanPct}%, var(--text))`;
+  const span = m.windowEnd - m.windowStart;
+  const ratioOf = (pr: number) => (gridCoordinate(p.grid, pr) - m.windowStart) / span;
+  const angleOf = (r: number) => START + SWEEP * Math.min(1, Math.max(0, r));
+  const needleRatio = useSpring(m.needleRatio, start);
+  const needleAngle = angleOf(needleRatio);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [drag, setDrag] = useState<{ side: 'up' | 'down'; price: number } | null>(null);
+  const crossedRecently = p.crossed && Date.now() - p.crossed.ts < 4_000;
+  const holdTimer = useRef<number | null>(null);
+
+  const ticks: React.ReactNode[] = [];
+  for (const t of m.majorTicks) {
+    const a = angleOf((t.index - m.windowStart) / span);
+    const [x1, y1] = polar(cx, cy, R - (full ? 13 : 8), a);
+    const [x2, y2] = polar(cx, cy, R + stroke / 2, a);
+    // Left end is the buy line (green), top centre the current line (no order), right end the sell line (red).
+    const color =
+      t.index <= m.windowStart ? 'var(--up)' : t.index >= m.windowEnd ? 'var(--down)' : 'var(--text-muted)';
+    const flash = crossedRecently && Math.abs(t.price - p.crossed!.level) < 1e-9;
+    const atEnd = Math.abs(a - START) < 1 || Math.abs(a - START - SWEEP) < 1;
+    // Labels: outside the arc, or under the two ends where there's no room beside them.
+    const [lx, ly] = atEnd ? [x2, cy + 13] : polar(cx, cy, R + 13, a);
+    ticks.push(
+      <g key={`M${t.index}`}>
+        <line
+          x1={x1}
+          y1={y1}
+          x2={x2}
+          y2={y2}
+          stroke={color}
+          strokeWidth={flash ? 4 : 2.2}
+          strokeLinecap="round"
+          className={flash ? 'marker-pulse' : ''}
+        />
+        {full && (
+          <text
+            x={lx}
+            y={ly}
+            textAnchor="middle"
+            dominantBaseline="middle"
+            className="num"
+            fontSize="10"
+            fill={color}
+          >
+            {fmtPrice(t.price, p.precision)}
+          </text>
+        )}
+      </g>,
+    );
+    if (t.index < Math.min(p.grid.rows, m.windowEnd)) {
+      for (let k = 1; k < 4; k++) {
+        const am = angleOf((t.index + k / 4 - m.windowStart) / span);
+        const [a1, b1] = polar(cx, cy, R - (k === 2 ? (full ? 8 : 5) : full ? 5 : 3), am);
+        const [a2, b2] = polar(cx, cy, R, am);
+        ticks.push(
+          <line
+            key={`m${t.index}-${k}`}
+            x1={a1}
+            y1={b1}
+            x2={a2}
+            y2={b2}
+            stroke="var(--text-faint)"
+            strokeWidth="1"
+          />,
+        );
+      }
+    }
+  }
+
+  // Coloured stretch: only from the pointer to the nearer grid line (the next one to be hit).
+  const nearEnd = needleAngle >= START + SWEEP / 2 ? START + SWEEP : START;
+  const bandFrom = Math.min(needleAngle, nearEnd);
+  const bandTo = Math.max(needleAngle, nearEnd);
+  const velColor =
+    m.velocity.level === 'red'
+      ? 'var(--down)'
+      : m.velocity.level === 'amber'
+        ? 'var(--warn)'
+        : 'var(--accent)';
+  // Stoch RSI inner arc: a thin track from 0 (left end) to 100 (right end), filled up to %K.
+  // Neutral between 15 and 85; green below 15 and red above 85, stronger the closer it gets to 0 or 100.
+  const arcReading = p.stochArcTf ? p.stoch?.[p.stochArcTf] : null;
+  let stochArc: React.ReactNode = null;
+  if (p.stochArcTf) {
+    const rA = R - (full ? 36 : 22);
+    const sw = full ? 4 : 3;
+    const k = arcReading ? Math.max(0, Math.min(100, arcReading.k)) : null;
+    const color = stochArcColor(k);
+    const kAngle = k === null ? null : START + (SWEEP * k) / 100;
+    const mark = (v: number) => {
+      const a = START + (SWEEP * v) / 100;
+      const [x1, y1] = polar(cx, cy, rA - sw, a);
+      const [x2, y2] = polar(cx, cy, rA + sw, a);
+      return <line key={v} x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--text-faint)" strokeWidth="1" />;
+    };
+    const dot = kAngle === null ? null : polar(cx, cy, rA, kAngle);
+    stochArc = (
+      <g
+        data-testid="stoch-arc"
+        aria-label={`Stoch RSI ${p.stochArcTf} ${k === null ? 'warming up' : k.toFixed(0)}`}
+      >
+        <path
+          d={arc(cx, cy, rA, START, START + SWEEP)}
+          fill="none"
+          stroke="var(--border-strong)"
+          strokeWidth={sw}
+          strokeLinecap="round"
+        />
+        <text
+          x={cx - rA}
+          y={cy + (full ? 12 : 9)}
+          textAnchor="middle"
+          fontSize={full ? 9 : 7}
+          fill="var(--text-faint)"
+        >
+          S
+        </text>
+        {mark(15)}
+        {mark(85)}
+        {kAngle !== null && kAngle > START + 0.5 && (
+          <path
+            d={arc(cx, cy, rA, START, kAngle)}
+            fill="none"
+            stroke={color}
+            strokeWidth={sw}
+            strokeLinecap="round"
+          />
+        )}
+        {dot && (
+          <circle
+            cx={dot[0]}
+            cy={dot[1]}
+            r={full ? 4 : 3}
+            fill={color}
+            stroke="var(--surface)"
+            strokeWidth="1.5"
+          />
+        )}
+      </g>
+    );
+  }
+  // MACD inner arc: centred at the top. Positive histogram swings right in green, negative left in red,
+  // stronger colour the bigger the bar compared with recent ones.
+  let macdArc: React.ReactNode = null;
+  if (p.macdValue !== undefined) {
+    const rM = R - (full ? 48 : 30);
+    const sw = full ? 4 : 3;
+    const v = p.macdValue;
+    const mid = START + SWEEP / 2;
+    const to = v === null ? mid : mid + (SWEEP / 2) * v;
+    const t = v === null ? 0 : Math.round(35 + 65 * Math.abs(v));
+    const color =
+      v === null
+        ? 'var(--text-faint)'
+        : `color-mix(in srgb, ${v >= 0 ? 'var(--up)' : 'var(--down)'} ${t}%, var(--text-muted))`;
+    const [tx1, ty1] = polar(cx, cy, rM - sw, mid);
+    const [tx2, ty2] = polar(cx, cy, rM + sw, mid);
+    macdArc = (
+      <g
+        data-testid="macd-arc"
+        aria-label={`MACD ${v === null ? 'warming up' : v >= 0 ? 'positive' : 'negative'}`}
+      >
+        <path
+          d={arc(cx, cy, rM, START, START + SWEEP)}
+          fill="none"
+          stroke="var(--border-strong)"
+          strokeWidth={sw}
+          strokeLinecap="round"
+        />
+        {v !== null && Math.abs(to - mid) > 0.5 && (
+          <path
+            d={arc(cx, cy, rM, Math.min(mid, to), Math.max(mid, to))}
+            fill="none"
+            stroke={color}
+            strokeWidth={sw}
+            strokeLinecap="round"
+          />
+        )}
+        <line x1={tx1} y1={ty1} x2={tx2} y2={ty2} stroke="var(--text-faint)" strokeWidth="1" />
+        <text
+          x={cx - rM}
+          y={cy + (full ? 12 : 9)}
+          textAnchor="middle"
+          fontSize={full ? 9 : 7}
+          fill="var(--text-faint)"
+        >
+          M
+        </text>
+      </g>
+    );
+  }
+  const velTo = START + SWEEP * Math.min(1, m.velocity.ratio);
+  // Price pointer on the outer ring (replaces the old centre needle so the inner rings stay clear).
+  const pIn = polar(cx, cy, R - stroke / 2 - (full ? 5 : 3), needleAngle);
+  const pOut = polar(cx, cy, R + stroke / 2 + (full ? 4 : 3), needleAngle);
+  const headTip = polar(cx, cy, R - stroke / 2 - (full ? 6 : 4), needleAngle);
+  const headL = polar(cx, cy, R - stroke / 2 - (full ? 15 : 10), needleAngle - (full ? 3.2 : 4.5));
+  const headR = polar(cx, cy, R - stroke / 2 - (full ? 15 : 10), needleAngle + (full ? 3.2 : 4.5));
+  const pHead = `M${headTip[0]},${headTip[1]} L${headL[0]},${headL[1]} L${headR[0]},${headR[1]} Z`;
+  const ghost =
+    m.ghostNeedle !== null
+      ? ([
+          polar(cx, cy, R - stroke / 2 - 2, angleOf(m.ghostNeedle)),
+          polar(cx, cy, R + stroke / 2 + 2, angleOf(m.ghostNeedle)),
+        ] as const)
+      : null;
+
+  const priceFromPointer = (clientX: number, clientY: number): number => {
+    const rect = svgRef.current!.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * W - cx;
+    const y = ((clientY - rect.top) / rect.height) * H - cy;
+    // Above the hub: map the angle onto the half circle. Below it: snap to the nearer end.
+    const deg = (Math.atan2(y, x) * 180) / Math.PI; // −180..180, negative = above
+    const r = y <= 0 ? (deg + 180) / 180 : x < 0 ? 0 : 1;
+    return levelAt(p.grid, m.windowStart + Math.min(1, Math.max(0, r)) * span);
+  };
+
+  // Price readout inside the dial, centred above the hub; sized to fit inside the innermost ring.
+  const readoutY = cy - (full ? 8 : 5);
+  const ringsY = full ? cy + 44 : cy + 30;
+  const innerR = R - (full ? 48 : 30);
+  // The dial's two ends are the lines that will fill next: buy (left) and sell (right).
+  const downLevel = levelAt(p.grid, Math.max(0, m.windowStart));
+  const upLevel = levelAt(p.grid, Math.min(p.grid.rows, m.windowEnd));
+  const toUp = upLevel - price;
+  const toDown = price - downLevel;
+  const nextSide: 'sell' | 'buy' = toUp <= toDown ? 'sell' : 'buy';
+  const signedDist = nextSide === 'sell' ? toUp : toDown;
+  const nextDist = Math.max(0, signedDist);
+  // Within the odometer's touch-and-bounce margin price can sit just past an end.
+  const atLine = signedDist <= 0;
+  const showNext = p.center === 'next' && !m.pinned && p.price !== null;
+  // 'next' mode: the centre shows today's grid count, and flashes BUY / SELL when a line fills.
+  const priceText = showNext ? (fill ? fill.side : (p.topStat?.value ?? '—')) : fmtPrice(p.price, p.precision);
+  const priceFont = showNext
+    ? Math.min(full ? 30 : 16, (innerR * 1.8) / (0.62 * (priceText.length + 1)))
+    : Math.min(full ? 22 : 13, (innerR * 1.8) / (0.62 * (priceText.length + 1)));
+  const centreFill = showNext
+    ? fill
+      ? fill.side === 'BUY'
+        ? 'var(--up)'
+        : 'var(--down)'
+      : 'var(--text)'
+    : 'var(--text)';
+
+  return (
+    <div
+      className={`relative select-none ${p.stale ? 'opacity-50' : ''}`}
+      style={{ width: '100%', maxWidth: p.maxWidth ?? W }}
+    >
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${W} ${H}`}
+        width="100%"
+        role="img"
+        aria-label={`Grid gauge. Price ${fmtPrice(p.price, p.precision)}, ${m.blockLabel}, ${m.pctInBlock}% through the block${m.pinned ? ', outside the grid range' : ''}${p.paused ? ', bot paused' : ''}.`}
+        onPointerMove={(e) => drag && setDrag({ ...drag, price: priceFromPointer(e.clientX, e.clientY) })}
+        onPointerUp={() => {
+          if (drag && p.onDragTrigger) p.onDragTrigger(drag.side, drag.price);
+          setDrag(null);
+        }}
+        onPointerLeave={() => setDrag(null)}
+      >
+        <defs>
+          <pattern
+            id="hatch"
+            width="7"
+            height="7"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <rect width="7" height="7" fill="transparent" />
+            <line x1="0" y1="0" x2="0" y2="7" stroke="var(--hatch)" strokeWidth="3" />
+          </pattern>
+          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="4" />
+          </filter>
+        </defs>
+        {p.paused && <path d={`${arc(cx, cy, R - 2, START, START + SWEEP)} Z`} fill="url(#hatch)" />}
+        <path
+          d={arc(cx, cy, R, START, START + SWEEP)}
+          fill="none"
+          stroke="var(--surface-2)"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+        />
+        <path
+          d={arc(cx, cy, R, bandFrom, bandTo)}
+          fill="none"
+          stroke={needleColor}
+          strokeOpacity="0.45"
+          strokeWidth={stroke}
+          filter="url(#glow)"
+        />
+        <path
+          d={arc(cx, cy, R, bandFrom, bandTo)}
+          fill="none"
+          stroke={needleColor}
+          strokeOpacity="0.35"
+          strokeWidth={stroke}
+        />
+        {ticks}
+        {/* velocity: 5-minute move against the spike threshold */}
+        {m.velocity.ratio > 0.01 && (
+          <path
+            d={arc(cx, cy, R - (full ? 26 : 16), START, Math.max(START + 1, velTo))}
+            fill="none"
+            stroke={velColor}
+            strokeWidth={full ? 3 : 2}
+            strokeLinecap="round"
+            opacity="0.9"
+          />
+        )}
+        {p.topStat && !showNext && (
+          <g data-testid="gauge-top-stat">
+            <text
+              x={cx}
+              y={cy - R + stroke / 2 + (full ? 17 : 11)}
+              textAnchor="middle"
+              className="num"
+              fontSize={full ? 15 : 10}
+              fontWeight="600"
+              fill="var(--text)"
+            >
+              {p.topStat.value}
+            </text>
+            <text
+              x={cx}
+              y={cy - R + stroke / 2 + (full ? 26 : 17)}
+              textAnchor="middle"
+              fontSize={full ? 7 : 5}
+              letterSpacing="0.08em"
+              fill="var(--text-faint)"
+            >
+              {p.topStat.label.toUpperCase()}
+            </text>
+          </g>
+        )}
+        {stochArc}
+        {macdArc}
+        {/* resume triggers */}
+        {(p.triggers ?? []).map((t) => {
+          const shown = drag?.side === t.side ? drag.price : t.price;
+          const r = ratioOf(shown);
+          const color = t.side === 'up' ? 'var(--up)' : 'var(--down)';
+          if (r < 0 || r > 1) {
+            // Off the dial: an arrow and distance just inside the end it lies beyond.
+            const dist = ((t.price - price) / price) * 100;
+            return (
+              <text
+                key={t.side}
+                x={r < 0 ? cx - R + (full ? 16 : 10) : cx + R - (full ? 16 : 10)}
+                y={cy - (full ? 6 : 4)}
+                textAnchor={r < 0 ? 'start' : 'end'}
+                fontSize={full ? 10 : 8}
+                fill={color}
+                className="num"
+              >
+                {r < 0 ? '◂' : ''}
+                {dist > 0 ? '+' : ''}
+                {dist.toFixed(1)}%{r > 1 ? '▸' : ''}
+              </text>
+            );
+          }
+          const a = angleOf(r);
+          const [fx, fy] = polar(cx, cy, R + 1, a);
+          const [ix, iy] = polar(cx, cy, R - (full ? 18 : 11), a);
+          const fr = full ? 7 : 5;
+          return (
+            <g
+              key={t.side}
+              className={t.pending ? 'marker-pulse' : ''}
+              style={{ cursor: p.onDragTrigger ? 'grab' : 'default' }}
+              onPointerDown={(e) => {
+                if (!p.onDragTrigger) return;
+                e.stopPropagation();
+                (e.target as Element).setPointerCapture?.(e.pointerId);
+                setDrag({ side: t.side, price: t.price });
+              }}
+            >
+              <line x1={ix} y1={iy} x2={fx} y2={fy} stroke={color} strokeWidth="2" strokeDasharray="3 2" />
+              <circle cx={fx} cy={fy} r={fr} fill={color} />
+              <text
+                x={fx}
+                y={fy + 0.5}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fontSize={full ? 8 : 6}
+                fill="#000"
+                fontWeight="700"
+              >
+                ⚑
+              </text>
+              {t.pending && t.holdProgress !== undefined && (
+                <circle
+                  cx={fx}
+                  cy={fy}
+                  r={fr + 3}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth="1.5"
+                  strokeDasharray={`${(t.holdProgress * 2 * Math.PI * (fr + 3)).toFixed(1)} 100`}
+                />
+              )}
+              {drag?.side === t.side && (
+                <text
+                  x={cx}
+                  y={cy - R * 0.45}
+                  textAnchor="middle"
+                  className="num"
+                  fontSize={full ? 12 : 9}
+                  fill={color}
+                >
+                  Resume {t.side === 'up' ? '≥' : '≤'} {fmtPrice(shown, p.precision)}
+                </text>
+              )}
+            </g>
+          );
+        })}
+        {/* ghost pointer: where price was 15 min ago, a faint tick on the outer ring */}
+        {ghost && (
+          <line
+            x1={ghost[0][0]}
+            y1={ghost[0][1]}
+            x2={ghost[1][0]}
+            y2={ghost[1][1]}
+            stroke="var(--text-faint)"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray="2 2"
+          />
+        )}
+        {/* price pointer: a short bar across the outer ring with an arrowhead pointing at it from inside.
+            Tinted green toward the buy level and red toward the sell level. */}
+        <g className={m.pinned ? 'shake' : ''} data-testid="price-pointer">
+          <line
+            x1={pIn[0]}
+            y1={pIn[1]}
+            x2={pOut[0]}
+            y2={pOut[1]}
+            stroke={needleColor}
+            strokeWidth={full ? 4 : 3}
+            strokeLinecap="round"
+          />
+          <path d={pHead} fill={needleColor} />
+        </g>
+        {p.paused && (
+          <text
+            x={cx}
+            y={cy - R * 0.62}
+            textAnchor="middle"
+            fontSize={full ? 11 : 8}
+            fontWeight="700"
+            letterSpacing="0.12em"
+            fill="var(--warn)"
+          >
+            PAUSED
+          </text>
+        )}
+        {p.stale && (
+          <g
+            transform={`translate(${W - (full ? 18 : 14)} 2) scale(${full ? 1 : 0.8})`}
+            aria-label="Data is stale"
+          >
+            <circle cx="7" cy="7" r="7" fill="none" stroke="var(--text-muted)" strokeWidth="1.5" />
+            <path d="M7 3 V7 L10 9" stroke="var(--text-muted)" strokeWidth="1.5" fill="none" />
+          </g>
+        )}
+        {/* readout under the hub */}
+        <g
+          onPointerDown={() => {
+            if (!p.onHubLongPress) return;
+            holdTimer.current = window.setTimeout(() => p.onHubLongPress?.(), 1000);
+          }}
+          onPointerUp={() => holdTimer.current && clearTimeout(holdTimer.current)}
+          onPointerLeave={() => holdTimer.current && clearTimeout(holdTimer.current)}
+        >
+          <rect
+            x={cx - (full ? 70 : 45)}
+            y={cy + 6}
+            width={full ? 140 : 90}
+            height={full ? 40 : 18}
+            fill="transparent"
+          />
+          <text
+            x={cx}
+            y={readoutY}
+            textAnchor="middle"
+            fontSize={priceFont}
+            fontWeight="600"
+            fill={centreFill}
+            className={showNext && fill ? 'num marker-pulse' : 'num'}
+            data-testid={showNext ? 'gauge-centre' : undefined}
+          >
+            {priceText}
+            {!showNext && (
+              <tspan
+                fill={
+                  m.direction === 'up'
+                    ? 'var(--up)'
+                    : m.direction === 'down'
+                      ? 'var(--down)'
+                      : 'var(--text-faint)'
+                }
+                fontSize={priceFont * 0.6}
+                dx="2"
+              >
+                {m.direction === 'up' ? '▲' : m.direction === 'down' ? '▼' : '•'}
+              </tspan>
+            )}
+          </text>
+          {showNext && !fill && p.topStat && (
+            <text
+              x={cx}
+              y={cy + (full ? 3 : 2)}
+              textAnchor="middle"
+              fontSize={full ? 7 : 5}
+              letterSpacing="0.08em"
+              fill="var(--text-faint)"
+            >
+              {p.topStat.label.toUpperCase()}
+            </text>
+          )}
+          <text
+            x={cx}
+            y={cy + (showNext ? (full ? 15 : 10) : full ? 13 : 9)}
+            textAnchor="middle"
+            className="num"
+            fontSize={showNext ? (full ? 9 : 7) : full ? 10 : 8}
+            fill={
+              m.pinned
+                ? 'var(--warn)'
+                : crossedRecently
+                  ? p.crossed!.direction === 'up'
+                    ? 'var(--up)'
+                    : 'var(--down)'
+                  : 'var(--text-muted)'
+            }
+            fontWeight={m.pinned || crossedRecently ? 600 : 400}
+          >
+            {m.pinned
+              ? 'Outside range'
+              : crossedRecently && !showNext
+                ? `Grid crossed ${p.crossed!.direction === 'up' ? '▲' : '▼'} ${fmtPrice(p.crossed!.level, p.precision)}`
+                : showNext && (atLine || fill)
+                  ? `filled ${fmtPrice(levelAt(p.grid, m.windowStart + 1), p.precision)}`
+                  : showNext
+                    ? `${nextSide === 'sell' ? '↑' : '↓'} $${fmt4(nextDist)} to ${nextSide}`
+                    : full
+                      ? `${m.blockLabel.replace(/^Grid /, '').replace(' / ', '/')} · ${m.pctInBlock}%`
+                      : m.blockLabel.replace(/^Grid /, '').replace(' / ', '/')}
+          </text>
+        </g>
+        {/* Stoch RSI mini rings, one per timeframe (5m · 15m · 1h) */}
+        {p.showStoch &&
+          (['5m', '15m', '1h'] as const).map((tf, i) => {
+            const rr = full ? 10 : 6;
+            const xc = cx + (i - 1) * (full ? 34 : 20);
+            const yc = ringsY;
+            const r = p.stoch?.[tf];
+            const k = r ? r.k / 100 : 0;
+            const isTarget = p.stochTarget?.tf === tf;
+            const RS = 135; // rings keep the 270° style so 0–100 reads like a dial
+            const [tx1, ty1] = polar(xc, yc, rr - 3, RS + 270 * ((p.stochTarget?.level ?? 0) / 100));
+            const [tx2, ty2] = polar(xc, yc, rr + 3, RS + 270 * ((p.stochTarget?.level ?? 0) / 100));
+            return (
+              <g
+                key={tf}
+                opacity={isTarget || !p.stochTarget ? 1 : 0.45}
+                aria-label={`Stoch RSI ${tf} ${r ? r.k.toFixed(0) : 'warming up'}`}
+              >
+                <path
+                  d={arc(xc, yc, rr, RS, RS + 270)}
+                  fill="none"
+                  stroke="var(--border-strong)"
+                  strokeWidth={full ? 2.5 : 2}
+                />
+                {r && k > 0.005 && (
+                  <path
+                    d={arc(xc, yc, rr, RS, RS + 270 * k)}
+                    fill="none"
+                    stroke={zoneColor(r)}
+                    strokeWidth={full ? 2.5 : 2}
+                    strokeLinecap="round"
+                  />
+                )}
+                {isTarget && (
+                  <line x1={tx1} y1={ty1} x2={tx2} y2={ty2} stroke="var(--accent)" strokeWidth="2" />
+                )}
+                {full && (
+                  <text
+                    x={xc}
+                    y={yc + 3}
+                    textAnchor="middle"
+                    fontSize="7.5"
+                    fill="var(--text-muted)"
+                    className="num"
+                  >
+                    {tf}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+      </svg>
+    </div>
+  );
+}

@@ -1,0 +1,25 @@
+{
+  "comment": "Must match packages/core/src/pionex/allowlist.ts (checked by core tests).",
+  "get": [
+    "/api/v1/bot/orders",
+    "/api/v1/bot/orders/futuresGrid/order",
+    "/api/v1/bot/orders/spotGrid/order",
+    "/api/v1/account/balances",
+    "/api/v1/wallet/balancesFull",
+    "/uapi/v1/trade/fundingFee",
+    "/api/v1/common/symbols",
+    "/api/v1/market/tickers",
+    "/api/v1/market/bookTickers",
+    "/api/v1/market/trades",
+    "/api/v1/market/klines",
+    "/api/v1/market/indexes",
+    "/api/v1/market/fundingRates",
+    "/api/v1/market/markKlines"
+  ],
+  "post": [
+    "/api/v1/bot/orders/futuresGrid/pauseCheck",
+    "/api/v1/bot/orders/futuresGrid/pause",
+    "/api/v1/bot/orders/futuresGrid/resumeCheck",
+    "/api/v1/bot/orders/futuresGrid/resume"
+  ]
+}

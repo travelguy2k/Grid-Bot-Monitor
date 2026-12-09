@@ -1,0 +1,30 @@
+{
+  "comment": "Shared signing test vectors. The Swift and Kotlin ports must pass these too. Sources: Pionex docs (gitbook Authentication page, Trade WebSocket private stream page).",
+  "secret": "NFqv4MB3hB0SOiEsJNDP9e0jDdKPWbDqS_Z1dbU4",
+  "rest": [
+    {
+      "name": "docs example: GET allOrders with the body the docs append",
+      "method": "GET",
+      "path": "/api/v1/trade/allOrders",
+      "query": { "symbol": "BTC_USDT", "limit": 1, "timestamp": 1655896754515 },
+      "body": "{\"symbol\": \"BTC_USDT\"}",
+      "message": "GET/api/v1/trade/allOrders?limit=1&symbol=BTC_USDT&timestamp=1655896754515{\"symbol\": \"BTC_USDT\"}",
+      "signature": "ec83d21e1237cbe7e0172f79c0e3a4741c86f6b201ba762f21149bf195519be1"
+    },
+    {
+      "name": "GET allOrders without body",
+      "method": "GET",
+      "path": "/api/v1/trade/allOrders",
+      "query": { "symbol": "BTC_USDT", "limit": 1, "timestamp": 1655896754515 },
+      "body": null,
+      "message": "GET/api/v1/trade/allOrders?limit=1&symbol=BTC_USDT&timestamp=1655896754515",
+      "signature": "25dbbd2a6478ec4870653249d644cfb246eee4da347645cc98373f275e189242"
+    }
+  ],
+  "websocket": {
+    "key": "OElNn5D_Frnf5MR0ChjYdG7PunK0AOgHTvevwzWS",
+    "timestamp": 1655896754515,
+    "message": "/ws?key=OElNn5D_Frnf5MR0ChjYdG7PunK0AOgHTvevwzWS&timestamp=1655896754515websocket_auth",
+    "signature": "3e901247350e744353f4a7a479fd67181184a627b119352ec1b7a432925e772c"
+  }
+}
