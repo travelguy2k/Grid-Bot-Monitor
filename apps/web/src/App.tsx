@@ -131,7 +131,9 @@ export function App() {
   return (
     <>
       <header className="safe-top sticky top-0 z-30 border-b border-border bg-bg/85 backdrop-blur-md">
-        <div className="mx-auto flex h-12 max-w-[480px] items-center justify-between px-4 md:max-w-[960px]">
+        <div
+          className={`mx-auto flex h-12 max-w-[480px] items-center justify-between px-4 md:max-w-[960px] ${tab === 'overview' ? 'lg:max-w-none lg:px-6' : ''}`}
+        >
           <h1 className="text-[17px] font-semibold">{TITLES[tab]}</h1>
           {mode === 'mock' && (
             <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
@@ -140,7 +142,10 @@ export function App() {
           )}
         </div>
       </header>
-      <main className="mx-auto max-w-[480px] px-4 pt-3 pb-[96px] md:max-w-[960px]">
+      {/* The Overview uses the whole width on big screens so many bots fit side by side. */}
+      <main
+        className={`mx-auto max-w-[480px] px-4 pt-3 pb-[96px] md:max-w-[960px] ${tab === 'overview' ? 'lg:max-w-none lg:px-6' : ''}`}
+      >
         {tab === 'overview' && <Overview />}
         {tab === 'bots' && <Bots />}
         {tab === 'history' && <History />}

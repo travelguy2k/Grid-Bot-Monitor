@@ -98,7 +98,7 @@ function StatRow() {
     {
       k: 'profit_today',
       label: 'Grid $ today',
-      value: t.profit === null ? '—' : `${t.profit < 0 ? '−' : '+'}$${fmtNum(Math.abs(t.profit), 2)}`,
+      value: fmtSigned(t.profit, 2),
       tone: toneOf(t.profit),
       tip: [
         'Grid $ today',
@@ -147,15 +147,13 @@ function StatRow() {
         {cells.map((c) => (
           <button
             key={c.k}
-            className="card min-h-[60px] px-2 py-2 text-left"
+            className="card relative min-h-[60px] min-w-0 overflow-hidden px-2 py-2 text-left"
             onClick={() => engine.open({ kind: 'stat', botId: null, stat: c.k })}
           >
-            <div className="label flex items-start justify-between leading-tight">
-              <span>{c.label}</span>
-              {c.tip && <Tip title={c.tip[0]} text={c.tip[1]} className="-mt-1 -mr-1.5" />}
-            </div>
+            <div className="label leading-tight">{c.label}</div>
+            {c.tip && <Tip title={c.tip[0]} text={c.tip[1]} className="absolute right-0.5 bottom-1.5" />}
             <div
-              className={`num mt-0.5 truncate text-[15px] font-semibold ${c.tone ? toneClass[c.tone] : ''} ${c.dim ? 'opacity-50' : ''}`}
+              className={`num mt-0.5 truncate pr-4 text-[15px] font-semibold ${c.tone ? toneClass[c.tone] : ''} ${c.dim ? 'opacity-50' : ''}`}
             >
               {c.value}
             </div>
@@ -176,7 +174,7 @@ function GaugeCluster() {
     .filter((v) => v && 'grid' in v.detail && v.detail.status !== 'canceled');
   if (!settings.showGaugeCluster || grids.length < 2) return null; // one bot: its card already shows the gauge
   return (
-    <section aria-label="Grid gauges">
+    <section aria-label="Grid gauges" className="lg:hidden">
       <div
         className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1"
         style={{ scrollbarWidth: 'none' }}
@@ -290,15 +288,22 @@ export function Overview() {
   );
   return (
     <div className="space-y-3" data-testid="overview">
-      <Hero />
-      <StatRow />
+      {/* Wide screens: equity and the stats sit side by side. */}
+      <div className="space-y-3 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] lg:items-stretch lg:gap-3 lg:space-y-0">
+        <Hero />
+        <StatRow />
+      </div>
       {error && (
         <div className="rounded-xl border border-down/30 bg-down/10 px-3 py-2 text-[13px] text-down">
           {error}
         </div>
       )}
       <GaugeCluster />
-      <div className="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0">
+      {/* Bot cards: 1 column on phones, 2 on tablets, then as many ~400px columns as fit (4 on 1080p). */}
+      <div
+        className="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0 lg:grid-cols-[repeat(auto-fill,minmax(400px,1fr))]"
+        data-testid="bot-grid"
+      >
         {order.map((id) => (
           <BotCard key={id} id={id} />
         ))}
