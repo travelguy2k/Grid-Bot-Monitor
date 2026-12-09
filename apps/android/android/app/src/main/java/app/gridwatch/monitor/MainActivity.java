@@ -21,6 +21,7 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= 33
             && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
+            getSharedPreferences("gridwatch_perm", 0).edit().putBoolean("asked", true).apply();
             ActivityCompat.requestPermissions(this, new String[] {Manifest.permission.POST_NOTIFICATIONS}, 41);
         }
         Notifier.ensureChannel(this);

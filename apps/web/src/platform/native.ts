@@ -80,7 +80,13 @@ interface GridWatchNativePlugin {
   writeSnapshot(o: { json: string }): Promise<void>;
   refreshNow(): Promise<void>;
   showNotification(o: { title: string; body: string; tag: string }): Promise<void>;
+  notificationStatus(): Promise<{ state: NotifyPermission }>;
+  requestNotifications(): Promise<{ state: NotifyPermission }>;
+  openNotificationSettings(): Promise<void>;
 }
+
+/** granted, prompt (can still ask) or denied (turned off in the phone's or browser's settings). */
+export type NotifyPermission = 'granted' | 'prompt' | 'denied';
 
 const Native = registerPlugin<GridWatchNativePlugin>('GridWatchNative');
 
@@ -121,4 +127,35 @@ export async function writeWidgetSnapshot(s: WidgetSnapshot): Promise<void> {
 export async function nativeNotify(title: string, body: string, tag: string): Promise<void> {
   if (!isNative()) return;
   await Native.showNotification({ title, body, tag });
+}
+
+/** Whether alerts can show as notifications: Android's permission in the app, the browser's otherwise. */
+export async function notifyPermission(): Promise<NotifyPermission> {
+  if (isNative()) {
+    try {
+      return (await Native.notificationStatus()).state;
+    } catch {
+      return 'denied';
+    }
+  }
+  if (typeof Notification === 'undefined') return 'denied';
+  return Notification.permission === 'default' ? 'prompt' : Notification.permission;
+}
+
+export async function askNotifyPermission(): Promise<NotifyPermission> {
+  if (isNative()) {
+    try {
+      return (await Native.requestNotifications()).state;
+    } catch {
+      return 'denied';
+    }
+  }
+  if (typeof Notification === 'undefined') return 'denied';
+  const r = await Notification.requestPermission();
+  return r === 'default' ? 'prompt' : r;
+}
+
+/** Android only: GridWatch's notification page in the phone's settings. */
+export async function openNotifySettings(): Promise<void> {
+  if (isNative()) await Native.openNotificationSettings();
 }

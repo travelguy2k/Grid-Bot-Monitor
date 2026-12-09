@@ -1,5 +1,10 @@
 package app.gridwatch.monitor;
 
+import android.Manifest;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.provider.Settings;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
@@ -9,13 +14,18 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 /**
  * Bridge between the web app and the Android side (see apps/web/src/platform/native.ts).
  * The web app hands over the key once unlocked, so the background job and widget can read bots
  * while the app is closed, and writes the widget snapshot while it's open.
  */
-@CapacitorPlugin(name = "GridWatchNative")
+@CapacitorPlugin(
+    name = "GridWatchNative",
+    permissions = { @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = "notifications") }
+)
 public class GridWatchNativePlugin extends Plugin {
 
     @PluginMethod
@@ -135,6 +145,58 @@ public class GridWatchNativePlugin extends Plugin {
     @PluginMethod
     public void refreshNow(PluginCall call) {
         RefreshWorker.runNow(getContext());
+        call.resolve();
+    }
+
+    /** "granted", "prompt" (Android can still ask) or "denied" (turned off in the phone's settings). */
+    private String notificationState() {
+        if (Notifier.allowed(getContext())) return "granted";
+        boolean permMissing = Build.VERSION.SDK_INT >= 33
+            && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED;
+        if (permMissing && getActivity() != null
+            && (!getActivity().getSharedPreferences("gridwatch_perm", 0).getBoolean("asked", false)
+                || getActivity().shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+            return "prompt";
+        }
+        return "denied";
+    }
+
+    private void resolveNotificationState(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("state", notificationState());
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void notificationStatus(PluginCall call) {
+        resolveNotificationState(call);
+    }
+
+    /** Asks Android for permission to notify, if it still can; otherwise just reports the state. */
+    @PluginMethod
+    public void requestNotifications(PluginCall call) {
+        if (!"prompt".equals(notificationState())) {
+            resolveNotificationState(call);
+            return;
+        }
+        getActivity().getSharedPreferences("gridwatch_perm", 0).edit().putBoolean("asked", true).apply();
+        requestPermissionForAlias("notifications", call, "notificationsAnswered");
+    }
+
+    @PermissionCallback
+    private void notificationsAnswered(PluginCall call) {
+        Notifier.ensureChannel(getContext());
+        resolveNotificationState(call);
+    }
+
+    /** Opens GridWatch's notification settings so the user can turn them on. */
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
         call.resolve();
     }
 }

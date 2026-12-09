@@ -4,6 +4,27 @@ import { fmtDateTime } from '../ui/format';
 import type { StochAlertRule } from '@gridwatch/core';
 import { TipHeading } from '../ui/InfoTip';
 import { Card, Label, Toggle } from '../ui/primitives';
+import { useEffect, useState } from 'react';
+import {
+  askNotifyPermission,
+  isNative,
+  notifyPermission,
+  openNotifySettings,
+  type NotifyPermission,
+} from '../platform/native';
+
+/** Notification permission, checked again whenever the app comes back to the front (e.g. from Settings). */
+function useNotifyPermission(): [NotifyPermission | null, (p: NotifyPermission) => void] {
+  const [perm, setPerm] = useState<NotifyPermission | null>(null);
+  useEffect(() => {
+    const check = () => void notifyPermission().then(setPerm);
+    check();
+    const onVis = () => document.visibilityState === 'visible' && check();
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+  return [perm, setPerm];
+}
 
 const TYPE_ICON: Record<string, string> = {
   sudden_move: '⚡',
@@ -163,7 +184,8 @@ function StochAlertCard() {
 export function Alerts() {
   const alerts = useStore(engine.store, (s) => s.alerts);
   const settings = useStore(engine.store, (s) => s.settings);
-  const perm = typeof Notification !== 'undefined' ? Notification.permission : 'denied';
+  const [perm, setPerm] = useNotifyPermission();
+  const native = isNative();
   return (
     <div className="space-y-3" data-testid="alerts">
       <Card className="p-4">
@@ -188,14 +210,23 @@ export function Alerts() {
         />
         <Toggle
           checked={settings.notifications && perm === 'granted'}
-          label="Browser notifications"
+          label={native ? 'Notifications' : 'Browser notifications'}
           hint={
             perm === 'denied'
-              ? 'Blocked in browser settings.'
-              : 'Only while this tab is open. Background alerts need the Android or Mac app, or your own push service.'
+              ? native
+                ? 'Turned off for GridWatch in your phone settings. Tap to open them and allow notifications.'
+                : 'Blocked in browser settings.'
+              : native
+                ? 'Shows alerts on your phone while GridWatch is in the background.'
+                : 'Only while this tab is open. Background alerts need the Android or Mac app, or your own push service.'
           }
           onChange={async (x) => {
-            if (x && perm !== 'granted') await Notification.requestPermission();
+            if (x && perm === 'denied' && native) {
+              await openNotifySettings();
+              void engine.updateSettings({ notifications: true });
+              return;
+            }
+            if (x && perm !== 'granted') setPerm(await askNotifyPermission());
             void engine.updateSettings({ notifications: x });
           }}
         />
