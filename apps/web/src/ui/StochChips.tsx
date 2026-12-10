@@ -83,7 +83,10 @@ export function StochChips({
               >
                 {r ? (
                   <>
-                    <span className="text-[17px]">{r.k.toFixed(0)}</span>
+                    <span className="text-[17px]" title="%K / %D">
+                      {r.k.toFixed(0)}
+                      <span className="text-[11px] opacity-70"> / {r.d.toFixed(0)}</span>
+                    </span>
                     <span className="text-[11px] whitespace-nowrap">
                       {arrow(r)}
                       {r.zone !== 'neutral' && ` ${r.zone === 'overbought' ? 'OB' : 'OS'}`}
@@ -97,7 +100,8 @@ export function StochChips({
               <span className="num text-[13px] font-medium" style={{ color: z.color }}>
                 {r ? (
                   <>
-                    {r.k.toFixed(0)} {arrow(r)}
+                    {r.k.toFixed(0)}
+                    <span className="text-[10px] opacity-70"> / {r.d.toFixed(0)}</span> {arrow(r)}
                     {r.zone !== 'neutral' && (
                       <span className={`text-[10px] ${dense ? 'ml-0.5' : 'ml-1'}`}>
                         {r.zone === 'overbought' ? 'OB' : 'OS'}

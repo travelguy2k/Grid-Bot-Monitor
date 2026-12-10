@@ -377,7 +377,7 @@ export function BotCard({ id }: { id: string }) {
                   <Tip
                     title={'Stoch RSI'}
                     text={
-                      'Momentum per timeframe (0–100). Above 80 (red) is overbought, below 20 (green) oversold. ✕ means %K just crossed %D. Tap a chip to show that timeframe on the gauge arc (outlined); tap "Stoch RSI" for details.'
+                      'Momentum per timeframe (0–100), shown as %K / %D. Above 80 (red) is overbought, below 20 (green) oversold. ✕ means %K just crossed %D. Tap a chip to show that timeframe on the gauge arc (outlined); tap "Stoch RSI" for details.'
                     }
                     className="-my-1"
                   />
