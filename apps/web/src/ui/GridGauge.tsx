@@ -278,6 +278,10 @@ export function GridGauge(p: GridGaugeProps) {
     const color = stochArcColor(k);
     const glow = stochExtreme(k, glowLevel);
     const kAngle = k === null ? null : START + (SWEEP * k) / 100;
+    // %D: a thinner line just inside the %K arc, so a %K/%D cross is visible where the two ends meet.
+    const d = arcReading ? Math.max(0, Math.min(100, arcReading.d)) : null;
+    const dAngle = d === null ? null : START + (SWEEP * d) / 100;
+    const rD = rA - (full ? 5 : 4);
     const mark = (v: number) => {
       const a = START + (SWEEP * v) / 100;
       const [x1, y1] = polar(cx, cy, rA - sw, a);
@@ -289,7 +293,7 @@ export function GridGauge(p: GridGaugeProps) {
       <g
         data-testid="stoch-arc"
         data-extreme={glow ? 'true' : undefined}
-        aria-label={`Stoch RSI ${p.stochArcTf} ${k === null ? 'warming up' : k.toFixed(0)}`}
+        aria-label={`Stoch RSI ${p.stochArcTf} ${k === null || d === null ? 'warming up' : `${k.toFixed(0)} / ${d.toFixed(0)}`}`}
       >
         <path
           d={arc(cx, cy, rA, START, START + SWEEP)}
@@ -307,7 +311,7 @@ export function GridGauge(p: GridGaugeProps) {
             e.stopPropagation();
             showTip(
               'Stoch RSI arc',
-              'The inner arc with S: Stoch RSI %K for the chosen timeframe, 0 at the left end to 100 at the right. It turns greener as it nears 0 (oversold) and redder as it nears 100 (overbought), and glows near the ends (level set in Settings). Tick marks at 15 and 85.',
+              'The inner arc with S: Stoch RSI %K for the chosen timeframe, 0 at the left end to 100 at the right. The thin line just inside it is %D; where their ends pass each other, %K has crossed %D. It turns greener as it nears 0 (oversold) and redder as it nears 100 (overbought), and glows near the ends (level set in Settings). Tick marks at 15 and 85.',
             );
           }}
         >
@@ -335,6 +339,17 @@ export function GridGauge(p: GridGaugeProps) {
             fill="none"
             stroke={color}
             strokeWidth={sw}
+            strokeLinecap="round"
+          />
+        )}
+        {dAngle !== null && dAngle > START + 0.5 && (
+          <path
+            data-testid="stoch-arc-d"
+            d={arc(cx, cy, rD, START, dAngle)}
+            fill="none"
+            stroke={stochArcColor(d)}
+            strokeOpacity="0.6"
+            strokeWidth={full ? 2 : 1.5}
             strokeLinecap="round"
           />
         )}
