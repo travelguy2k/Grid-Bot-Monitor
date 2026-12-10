@@ -187,6 +187,7 @@ export class Engine {
   private mock: MockPionex | null = null;
   private clock = { now: () => Date.now() };
   private timers: number[] = [];
+  private cleanups: (() => void)[] = [];
   private sources: EventSource[] = [];
   private spikes = new Map<string, SpikeDetector>();
   private crossers = new Map<string, CrossingTracker>();
@@ -245,6 +246,8 @@ export class Engine {
   stop(): void {
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
+    for (const c of this.cleanups) c();
+    this.cleanups = [];
     for (const s of this.sources) s.close();
     this.sources = [];
     this.client = null;
@@ -389,6 +392,10 @@ export class Engine {
       );
       return;
     }
+    if (isNative()) {
+      this.startPolledFeed(symbols);
+      return;
+    }
     const base = this.store.get().settings.relayUrl.replace(/\/$/, '');
     for (const sym of symbols) {
       const es = new EventSource(`${base}/stream?symbol=${encodeURIComponent(sym)}`);
@@ -407,6 +414,40 @@ export class Engine {
       };
       this.sources.push(es);
     }
+  }
+
+  /**
+   * Phone app: no relay and no trade stream, so read the latest 1-minute candle from Pionex every few
+   * seconds (price, grid crossings, the forming candle), and re-load all candles every minute so
+   * Stoch RSI and MACD use Pionex's own closes. Paused while the app is in the background.
+   */
+  private startPolledFeed(symbols: string[]): void {
+    const visible = () => document.visibilityState === 'visible';
+    const poll = async () => {
+      if (!this.client || !visible()) return;
+      for (const sym of symbols) {
+        try {
+          const k = await this.client.klines(sym, '1m', 2);
+          const last = k[k.length - 1];
+          if (last) this.onTrade(sym, last.close, Date.now());
+        } catch {
+          /* try again on the next poll */
+        }
+      }
+    };
+    const resync = () => {
+      if (visible()) for (const sym of symbols) void this.seedCandles(sym);
+    };
+    void poll();
+    this.timers.push(window.setInterval(() => void poll(), 5_000));
+    this.timers.push(window.setInterval(resync, 60_000));
+    const onVis = () => {
+      if (!visible()) return;
+      resync();
+      void poll();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    this.cleanups.push(() => document.removeEventListener('visibilitychange', onVis));
   }
 
   private spikeThresholds(sym: string) {
