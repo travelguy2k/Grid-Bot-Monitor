@@ -152,7 +152,9 @@ export function mapFuturesGrid(
     ? {
         upper: bottom > 0 ? 1 / bottom : 0,
         lower: top > 0 ? 1 / top : 0,
-        rows: num0(d.row),
+        // Pionex's "row" counts grid lines here, so there is one fewer gap between them. Checked against a
+        // real coin-margined bot's order prices (top 1.7147, bottom 0.5481, row 300: step = range / 299).
+        rows: Math.max(1, num0(d.row) - 1),
         mode: mode === 'geometric' ? mode : ('inverse' as const),
       }
     : { upper: top, lower: bottom, rows: num0(d.row), mode };

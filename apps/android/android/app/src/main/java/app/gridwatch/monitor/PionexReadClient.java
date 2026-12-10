@@ -203,6 +203,8 @@ public final class PionexReadClient {
                 b.upper = up;
                 b.lower = lo;
                 if (!"geometric".equals(b.gridMode)) b.gridMode = "inverse";
+                // "row" counts grid lines for these bots: one fewer gap (see core mappers.ts).
+                b.rows = Math.max(1, b.rows - 1);
             }
         }
         return out;
