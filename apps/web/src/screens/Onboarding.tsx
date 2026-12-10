@@ -4,7 +4,7 @@ import { APP_NAME } from '@gridwatch/core';
 import { engine } from '../engine/engine';
 import { useStore } from '../engine/store';
 import { saveProfile, unlock } from '../engine/vault';
-import { isNative } from '../platform/native';
+import { deviceWord, isNative } from '../platform/native';
 import { relayHealthy } from '../platform/transport';
 import { Button, Card, Label } from '../ui/primitives';
 
@@ -64,8 +64,8 @@ export function Onboarding() {
             <Card className="p-4">
               <Label>Use my Pionex account</Label>
               <p className="mt-1 text-[13px] text-muted">
-                This app talks to Pionex directly from your phone. Your key is encrypted on this device and
-                never sent anywhere else. A read-only key is enough to watch your bots.
+                This app talks to Pionex directly from your {deviceWord()}. Your key is encrypted on this
+                device and never sent anywhere else. A read-only key is enough to watch your bots.
               </p>
               <Button className="mt-3 w-full" onClick={() => setStep('key')} data-testid="connect-key">
                 Connect a key

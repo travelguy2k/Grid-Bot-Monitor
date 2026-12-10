@@ -1,0 +1,55 @@
+{
+  "name": "@gridwatch/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "GridWatch for Mac: the web app in a small desktop shell that talks to Pionex directly.",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "pnpm --filter @gridwatch/web build && node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "pnpm build && electron .",
+    "dist:mac": "pnpm build && electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "@gridwatch/core": "workspace:*",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.7.2",
+    "@types/node": "^22.20.7"
+  },
+  "build": {
+    "appId": "app.gridwatch.desktop",
+    "productName": "GridWatch",
+    "copyright": "GridWatch contributors. Not affiliated with Pionex.",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.finance",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "GridWatch-${version}-mac.${ext}"
+    },
+    "dmg": {
+      "title": "GridWatch"
+    }
+  }
+}

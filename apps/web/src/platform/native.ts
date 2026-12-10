@@ -5,14 +5,36 @@ import { isAllowedUrl, type HttpRequest, type HttpResponse, type Transport } fro
  * Native shells (the Android app today, the Mac app later) can call Pionex directly: no CORS, no
  * relay. Requests still pass the same endpoint allowlist before they leave the device.
  */
+/**
+ * The Mac desktop app (apps/desktop) exposes the same bridge as the Android plugin, from its preload
+ * script. Its main process sends the requests to Pionex (after the same allowlist check), keeps the
+ * key in the macOS Keychain and asks for Touch ID.
+ */
+interface DesktopBridge extends GridWatchNativePlugin {
+  request(req: HttpRequest): Promise<HttpResponse>;
+}
+const desktop: DesktopBridge | undefined = (globalThis as { gridwatchDesktop?: DesktopBridge })
+  .gridwatchDesktop;
+
+/** The Mac app (as opposed to the Android app). */
+export function isDesktop(): boolean {
+  return desktop !== undefined;
+}
+
+/** "Mac" or "phone", for text that names the device the key is kept on. */
+export function deviceWord(): string {
+  return isDesktop() ? 'Mac' : 'phone';
+}
+
 export function isNative(): boolean {
-  return Capacitor.isNativePlatform();
+  return isDesktop() || Capacitor.isNativePlatform();
 }
 
 export function nativeTransport(): Transport {
   return {
     async request(req: HttpRequest): Promise<HttpResponse> {
       if (!isAllowedUrl(req.method, req.url)) throw new Error(`Blocked: ${req.method} ${req.url}`);
+      if (desktop) return desktop.request(req);
       const res = await CapacitorHttp.request({
         method: req.method,
         url: req.url,
@@ -88,7 +110,7 @@ interface GridWatchNativePlugin {
 /** granted, prompt (can still ask) or denied (turned off in the phone's or browser's settings). */
 export type NotifyPermission = 'granted' | 'prompt' | 'denied';
 
-const Native = registerPlugin<GridWatchNativePlugin>('GridWatchNative');
+const Native: GridWatchNativePlugin = desktop ?? registerPlugin<GridWatchNativePlugin>('GridWatchNative');
 
 /** Lets the background job and widget read bots (read-only GETs) while the app is closed. */
 export async function shareKeyWithBackground(key: string, secret: string): Promise<void> {

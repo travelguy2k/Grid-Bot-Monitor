@@ -552,7 +552,10 @@ function DetailSheet({ botId }: { botId: string }) {
                 label="Range"
                 value={`${fmtPrice(d.grid.lower, prec)} – ${fmtPrice(d.grid.upper, prec)}`}
               />
-              <Row label="Grids" value={`${d.grid.rows} · ${d.grid.mode === 'inverse' ? 'arithmetic (coin-margined)' : d.grid.mode}`} />
+              <Row
+                label="Grids"
+                value={`${d.grid.rows} · ${d.grid.mode === 'inverse' ? 'arithmetic (coin-margined)' : d.grid.mode}`}
+              />
             </>
           )}
           {'investment' in d && <Row label="Investment" value={fmtBotAmount(v, d.investment)} />}

@@ -7,6 +7,7 @@ import { Card, Label, Toggle } from '../ui/primitives';
 import { useEffect, useState } from 'react';
 import {
   askNotifyPermission,
+  deviceWord,
   isNative,
   notifyPermission,
   openNotifySettings,
@@ -214,10 +215,10 @@ export function Alerts() {
           hint={
             perm === 'denied'
               ? native
-                ? 'Turned off for GridWatch in your phone settings. Tap to open them and allow notifications.'
+                ? `Turned off for GridWatch in your ${deviceWord()} settings. Tap to open them and allow notifications.`
                 : 'Blocked in browser settings.'
               : native
-                ? 'Shows alerts on your phone while GridWatch is in the background.'
+                ? `Shows alerts on your ${deviceWord()} while GridWatch is in the background.`
                 : 'Only while this tab is open. Background alerts need the Android or Mac app, or your own push service.'
           }
           onChange={async (x) => {

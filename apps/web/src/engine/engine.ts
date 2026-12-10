@@ -48,6 +48,7 @@ import { db, kvGet, kvSet } from '../platform/db';
 import {
   forgetBackgroundKey,
   confirmIdentity,
+  isDesktop,
   isNative,
   loadSavedKey,
   nativeNotify,
@@ -417,12 +418,13 @@ export class Engine {
   }
 
   /**
-   * Phone app: no relay and no trade stream, so read the latest 1-minute candle from Pionex every few
+   * Phone and Mac apps: no relay and no trade stream, so read the latest 1-minute candle from Pionex every few
    * seconds (price, grid crossings, the forming candle), and re-load all candles every minute so
    * Stoch RSI and MACD use Pionex's own closes. Paused while the app is in the background.
    */
   private startPolledFeed(symbols: string[]): void {
-    const visible = () => document.visibilityState === 'visible';
+    // The Mac app keeps watching with its window hidden; the phone app pauses in the background.
+    const visible = () => isDesktop() || document.visibilityState === 'visible';
     const poll = async () => {
       if (!this.client || !visible()) return;
       for (const sym of symbols) {

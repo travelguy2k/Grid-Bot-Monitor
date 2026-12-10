@@ -14,3 +14,6 @@ dist-standalone/
 *.jks
 *.keystore
 keystore-base64.txt
+
+# Mac app build output
+apps/desktop/release/

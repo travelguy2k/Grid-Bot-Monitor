@@ -5,7 +5,7 @@ import type { Settings as S } from '../engine/settings';
 import { useStore } from '../engine/store';
 import { exportBackup, importBackup } from '../engine/vault';
 import { wipeAll } from '../platform/db';
-import { isNative } from '../platform/native';
+import { deviceWord, isDesktop, isNative } from '../platform/native';
 import { Button, Card, Label, Segmented, Toggle } from '../ui/primitives';
 import { WidgetMockups } from '../widgets/WidgetMockups';
 
@@ -31,7 +31,7 @@ export function Settings() {
               {mode === 'mock'
                 ? 'Demo data. Nothing leaves this device.'
                 : isNative()
-                  ? "Key saved in this phone's secure storage. Requests are signed here and go straight to Pionex."
+                  ? `Key saved in this ${deviceWord()}'s secure storage (${isDesktop() ? 'Keychain' : 'Android Keystore'}). Requests are signed here and go straight to Pionex.`
                   : 'Requests are signed here and sent to Pionex through your own relay.'}
             </div>
           </div>

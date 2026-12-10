@@ -6,10 +6,16 @@ can't see your bots, balances or actions.
 
 ## Download
 
-Get the Android app from the [Releases page](https://github.com/travelguy2k/Grid-Bot-Monitor/releases). Install steps, key advice and privacy notes are in each release's notes.
+Get the Android app (`.apk`) and the Mac app (`.dmg`) from the [Releases page](https://github.com/travelguy2k/Grid-Bot-Monitor/releases). Install steps, key advice and privacy notes are in each release's notes.
+
+**Mac:** open the `.dmg` and drag GridWatch to Applications. The app isn't registered with Apple, so the
+first time macOS says it can't check it: open **System Settings → Privacy & Security**, scroll down and
+click **Open Anyway** next to GridWatch, then confirm. After that it opens normally. Closing the window
+keeps GridWatch watching in the Dock; quit with ⌘Q. The key is kept encrypted with your Mac's Keychain,
+and Touch ID is asked before pause or resume.
 
 - Use a **read-only** Pionex API key, and never enable Withdraw.
-- Your key stays encrypted on your phone and goes only to Pionex. No accounts, no analytics.
+- Your key stays encrypted on your phone or Mac and goes only to Pionex. No accounts, no analytics.
 - Not affiliated with Pionex. Not financial advice; use at your own risk.
 
 > Status: **Phase 2 done**: the shared `core` package and the phone-first web app (demo mode, or your
