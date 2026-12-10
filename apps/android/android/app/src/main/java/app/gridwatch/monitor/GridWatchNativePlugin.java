@@ -143,6 +143,18 @@ public class GridWatchNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void appVersion(PluginCall call) {
+        JSObject r = new JSObject();
+        try {
+            r.put("version", getContext().getPackageManager()
+                .getPackageInfo(getContext().getPackageName(), 0).versionName);
+        } catch (Exception e) {
+            r.put("version", "");
+        }
+        call.resolve(r);
+    }
+
+    @PluginMethod
     public void refreshNow(PluginCall call) {
         RefreshWorker.runNow(getContext());
         call.resolve();

@@ -22,4 +22,5 @@ contextBridge.exposeInMainWorld('gridwatchDesktop', {
   openNotificationSettings: call('openNotificationSettings'),
   writeSnapshot: call('writeSnapshot'),
   refreshNow: call('refreshNow'),
+  appVersion: call('appVersion'),
 });

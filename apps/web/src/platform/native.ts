@@ -101,6 +101,7 @@ interface GridWatchNativePlugin {
   confirmIdentity(o: { reason: string }): Promise<{ result: 'ok' | 'cancel' | 'unavailable' }>;
   writeSnapshot(o: { json: string }): Promise<void>;
   refreshNow(): Promise<void>;
+  appVersion(): Promise<{ version: string }>;
   showNotification(o: { title: string; body: string; tag: string }): Promise<void>;
   notificationStatus(): Promise<{ state: NotifyPermission }>;
   requestNotifications(): Promise<{ state: NotifyPermission }>;
@@ -180,4 +181,15 @@ export async function askNotifyPermission(): Promise<NotifyPermission> {
 /** Android only: GridWatch's notification page in the phone's settings. */
 export async function openNotifySettings(): Promise<void> {
   if (isNative()) await Native.openNotificationSettings();
+}
+
+/** The installed app's version (e.g. "v0.1.5"), or null in a browser or an older app. */
+export async function appVersion(): Promise<string | null> {
+  if (!isNative()) return null;
+  try {
+    const v = (await Native.appVersion()).version;
+    return v ? (v.startsWith('v') ? v : `v${v}`) : null;
+  } catch {
+    return null;
+  }
 }

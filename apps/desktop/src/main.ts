@@ -123,6 +123,7 @@ handle('openNotificationSettings', async () => {
 // Android-only features (home-screen widget, background job): nothing to do on the Mac.
 handle('writeSnapshot', async () => undefined);
 handle('refreshNow', async () => undefined);
+handle('appVersion', async () => ({ version: app.getVersion() }));
 
 let win: BrowserWindow | null = null;
 let quitting = false;

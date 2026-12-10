@@ -1,15 +1,19 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { APP_NAME } from '@gridwatch/core';
 import { engine } from '../engine/engine';
 import type { Settings as S } from '../engine/settings';
 import { useStore } from '../engine/store';
 import { exportBackup, importBackup } from '../engine/vault';
 import { wipeAll } from '../platform/db';
-import { deviceWord, isDesktop, isNative } from '../platform/native';
+import { appVersion, deviceWord, isDesktop, isNative } from '../platform/native';
 import { Button, Card, Label, Segmented, Toggle } from '../ui/primitives';
 import { WidgetMockups } from '../widgets/WidgetMockups';
 
 export function Settings() {
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    void appVersion().then(setVersion);
+  }, []);
   const s = useStore(engine.store, (x) => x.settings);
   const mode = useStore(engine.store, (x) => x.mode);
   const label = useStore(engine.store, (x) => x.profileLabel);
@@ -424,7 +428,8 @@ export function Settings() {
         )}
       </Card>
       <p className="pb-2 text-center text-[11px] text-faint">
-        {APP_NAME} · open source (MIT) · not affiliated with Pionex
+        {APP_NAME}
+        {version ? ` ${version}` : ''} · open source (MIT) · not affiliated with Pionex
       </p>
     </div>
   );
