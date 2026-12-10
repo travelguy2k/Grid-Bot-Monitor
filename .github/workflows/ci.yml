@@ -72,7 +72,8 @@ jobs:
 
   mac:
     name: Mac app (dmg)
-    runs-on: macos-latest
+    # Intel runner: the arm64 macOS pool often queues for a long time. The dmg is universal either way.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

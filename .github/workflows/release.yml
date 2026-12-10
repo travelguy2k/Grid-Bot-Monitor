@@ -71,8 +71,9 @@ jobs:
 
   mac:
     name: Mac app (dmg)
+    # Intel runner: the arm64 macOS pool often queues for a long time. The dmg is universal either way.
     needs: android
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Version from the tag or branch name

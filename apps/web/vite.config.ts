@@ -84,7 +84,10 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       csp(env.VITE_PUSH_URL ?? '', relay),
       VitePWA({
-        registerType: 'prompt',
+        // Registered from src/main.tsx, and only on the web: the phone and Mac apps ship their files
+        // inside the app, where a service worker would keep serving the previous version after an update.
+        registerType: 'autoUpdate',
+        injectRegister: false,
         includeAssets: ['icon.svg'],
         manifest: {
           name: 'GridWatch',

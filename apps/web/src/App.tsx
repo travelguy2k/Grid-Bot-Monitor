@@ -9,6 +9,7 @@ import { Lock, Onboarding } from './screens/Onboarding';
 import { Overview } from './screens/Overview';
 import { Settings } from './screens/Settings';
 import { SheetHost } from './sheets/Sheets';
+import { WhatsNew } from './ui/WhatsNew';
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', icon: 'M3 12 L9 6 L13 10 L21 3 M3 21 H21' },
@@ -156,6 +157,7 @@ export function App() {
       <ToastView />
       <TipLayer />
       <SheetHost />
+      <WhatsNew />
     </>
   );
 }
