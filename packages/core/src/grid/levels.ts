@@ -69,3 +69,48 @@ export function roundToPrecision(price: number, precision: number): number {
   const f = Math.pow(10, precision);
   return Math.round(price * f) / f;
 }
+
+export interface NextLines {
+  /** The grid line below / above (null outside the grid). */
+  downLine: number | null;
+  upLine: number | null;
+  /** Trigger prices: just past each line by `margin` of that gap, so the line has really been crossed. */
+  down: number | null;
+  up: number | null;
+}
+
+/**
+ * The next grid lines on each side of the price.
+ * 'gauge' (running bot): the dial's buy and sell lines, one line either side of the line nearest
+ * the price (the line it last filled at holds no order).
+ * 'adjacent' (paused bot): the lines directly below and above the price.
+ */
+export function nextLines(
+  g: GridParams,
+  price: number,
+  mode: 'gauge' | 'adjacent',
+  margin = 0.05,
+): NextLines {
+  if (!(g.upper > g.lower) || g.rows < 1 || !(price > 0)) return { downLine: null, upLine: null, down: null, up: null };
+  const c = gridCoordinate(g, price);
+  let lo: number;
+  let hi: number;
+  if (mode === 'gauge') {
+    const centre = Math.round(c);
+    lo = centre - 1;
+    hi = centre + 1;
+  } else {
+    lo = Math.floor(c + 1e-9);
+    hi = Math.ceil(c - 1e-9);
+    if (lo === hi) {
+      lo--;
+      hi++;
+    }
+  }
+  const inGrid = (i: number) => i >= 0 && i <= g.rows;
+  const downLine = inGrid(lo) ? levelAt(g, lo) : null;
+  const upLine = inGrid(hi) ? levelAt(g, hi) : null;
+  const down = downLine === null ? null : downLine - margin * Math.abs(levelAt(g, lo + 1) - downLine);
+  const up = upLine === null ? null : upLine + margin * Math.abs(upLine - levelAt(g, hi - 1));
+  return { downLine, upLine, down, up };
+}

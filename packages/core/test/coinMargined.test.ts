@@ -50,7 +50,7 @@ describe('coin-margined futures grid', () => {
     expect(d.unrealizedPnl).toBeCloseTo(183.3, 0);
     // "0" means none: the estimate (2.37 XRP per USDT) shown as USDT per XRP.
     expect(d.liquidationPrice).toBeCloseTo(1 / 2.37, 6);
-    expect(d.controllable).toBe(false);
+    expect(d.controllable).toBe(true); // pause/resume supported; triggers are inverted by the controller
   });
 
   it('places inverse grid lines evenly in the contract price', () => {

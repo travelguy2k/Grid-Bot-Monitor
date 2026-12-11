@@ -4,6 +4,7 @@ import {
   averages,
   describeCondition,
   describeLevels,
+  nextLines,
   quickPauseLevels,
   summarizePlan,
   type Direction,
@@ -12,6 +13,7 @@ import {
 } from '@gridwatch/core';
 import { engine, short, type BotView } from '../engine/engine';
 import { useStore } from '../engine/store';
+import { deviceWord } from '../platform/native';
 import { verifyPassphrase } from '../engine/vault';
 import { PriceChart } from '../ui/PriceChart';
 import { StochChips } from '../ui/StochChips';
@@ -43,10 +45,14 @@ function PauseSheet({ botId }: { botId: string }) {
   const v = useBot(botId);
   const [keepTp, setKeepTp] = useState(true);
   const [keepSl, setKeepSl] = useState(true);
+  const [when, setWhen] = useState<'now' | 'line'>('now');
+  const [side, setSide] = useState<'buy' | 'sell' | 'either'>('either');
   const editor = usePlanEditor(v!);
   if (!v || v.detail.kind !== 'futures_grid') return null;
   const blocked = engine.controlsBlockedReason(botId);
   const { draft, timerMs, error } = editor.result;
+  const lines = engine.pauseLinesFor(botId);
+  const prec = v.pricePrecision;
   return (
     <BottomSheet open onClose={close} title={`Pause ${short(v.detail.symbol)}`} testId="pause-sheet">
       <div className="space-y-4">
@@ -58,24 +64,61 @@ function PauseSheet({ botId }: { botId: string }) {
           <Toggle checked={keepTp} onChange={setKeepTp} label="Keep take-profit active" />
           <Toggle checked={keepSl} onChange={setKeepSl} label="Keep stop-loss active" />
         </div>
-        {editor.ui}
+        <div className="space-y-2">
+          <Label>When</Label>
+          <Segmented
+            value={when}
+            options={[
+              { value: 'now', label: 'Now' },
+              { value: 'line', label: 'At next grid line' },
+            ]}
+            onChange={setWhen}
+          />
+          {when === 'line' && (
+            <>
+              <Segmented
+                value={side}
+                options={[
+                  { value: 'buy', label: 'Buy line ↓' },
+                  { value: 'either', label: 'Either' },
+                  { value: 'sell', label: 'Sell line ↑' },
+                ]}
+                onChange={setSide}
+              />
+              <p className="text-[12px] text-muted" data-testid="line-pause-preview">
+                Pauses as soon as price is just past the{' '}
+                {[
+                  side !== 'sell' && lines?.downLine != null ? `buy line ${fmtPrice(lines.downLine, prec)}` : null,
+                  side !== 'buy' && lines?.upLine != null ? `sell line ${fmtPrice(lines.upLine, prec)}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' or ')}
+                , so that line has filled. Watched on this {deviceWord()} while the app is open.
+              </p>
+            </>
+          )}
+        </div>
+        {when === 'now' && editor.ui}
         {blocked && <p className="text-[13px] text-warn">{blocked}</p>}
         <HoldButton
-          label="Hold to pause"
+          label={when === 'now' ? 'Hold to pause' : 'Hold to arm'}
           tone="warn"
           icon={<PauseIcon />}
-          disabled={!!blocked || !!error || !!v.pending}
+          disabled={!!blocked || (when === 'now' && !!error) || !!v.pending || (when === 'line' && !lines)}
           testId="confirm-pause"
           className="w-full"
           onHold={() =>
             engine.guarded('Pause a bot', () => {
               close();
-              void engine.pause(botId, {
-                keepTakeProfit: keepTp,
-                keepStopLoss: keepSl,
-                plan: draft && (draft.price || draft.stoch) ? draft : null,
-                timerMs,
-              });
+              if (when === 'line')
+                engine.armLinePause(botId, side, { keepTakeProfit: keepTp, keepStopLoss: keepSl });
+              else
+                void engine.pause(botId, {
+                  keepTakeProfit: keepTp,
+                  keepStopLoss: keepSl,
+                  plan: draft && (draft.price || draft.stoch) ? draft : null,
+                  timerMs,
+                });
             })
           }
         />
@@ -285,6 +328,7 @@ function ResumeSheet({ botId }: { botId: string }) {
   const prec = v.pricePrecision;
   const moved =
     v.pausePriceLocal && v.price ? ((v.price - v.pausePriceLocal) / v.pausePriceLocal) * 100 : null;
+  const next = 'grid' in v.detail && v.price ? nextLines(v.detail.grid, v.price, 'adjacent') : null;
   return (
     <BottomSheet open onClose={close} title={`Resume ${short(v.detail.symbol)}`} testId="resume-sheet">
       <div className="space-y-3">
@@ -320,6 +364,34 @@ function ResumeSheet({ botId }: { botId: string }) {
             })
           }
         />
+        {next && (next.upLine !== null || next.downLine !== null) && (
+          <>
+            <HoldButton
+              label="Hold to resume at next grid line"
+              tone="accent"
+              icon={<PlayIcon />}
+              className="w-full"
+              disabled={!!blocked || !!v.pending}
+              testId="resume-next-line"
+              onHold={() =>
+                engine.guarded('Resume a bot', () => {
+                  close();
+                  void engine.resumeAtNextLine(botId);
+                })
+              }
+            />
+            <p className="text-[12px] text-muted">
+              Resumes once price is just past{' '}
+              {[
+                next.upLine !== null ? `${fmtPrice(next.upLine, prec)} ↑` : null,
+                next.downLine !== null ? `${fmtPrice(next.downLine, prec)} ↓` : null,
+              ]
+                .filter(Boolean)
+                .join(' or ')}
+              . Pionex watches it, even with the app closed.
+            </p>
+          </>
+        )}
         <Button tone="ghost" className="w-full" onClick={() => engine.open({ kind: 'trigger', botId })}>
           {v.plan ? 'Edit trigger instead' : 'Set a trigger instead'}
         </Button>

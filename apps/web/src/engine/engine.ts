@@ -14,6 +14,7 @@ import {
   evaluatePlan,
   finalDayApr,
   dayLengthMs,
+  nextLines,
   priceExecutorFor,
   quickPauseDefaultFor,
   quickPauseLevels,
@@ -75,6 +76,17 @@ export interface PlanRuntime {
   note: string | null;
 }
 
+export interface ArmedPause {
+  side: 'buy' | 'sell' | 'either';
+  /** Pause once price is at or below / at or above these (just past the line). */
+  down: number | null;
+  up: number | null;
+  downLine: number | null;
+  upLine: number | null;
+  opts: { keepTakeProfit: boolean; keepStopLoss: boolean };
+  armedAt: number;
+}
+
 export interface BotView {
   detail: BotDetail;
   price: number | null;
@@ -93,6 +105,8 @@ export interface BotView {
   /** Pause line and same-price lots for the paused counter (this device only). */
   pauseRecord: PauseRecord | null;
   pending: 'pausing' | 'resuming' | null;
+  /** "Pause at the next grid line": watched on this device while the app is open. */
+  armedPause: ArmedPause | null;
   lastError: string | null;
   updatedAt: number;
   pricePrecision: number;
@@ -314,6 +328,7 @@ export class Engine {
           pausedAt: null,
           pausePriceLocal: null,
           pauseRecord: null,
+          armedPause: null,
           pending: null,
           lastError: null,
           updatedAt: 0,
@@ -508,6 +523,15 @@ export class Engine {
       if (!tr) this.crossers.set(id, (tr = new CrossingTracker(v.detail.grid)));
       const cx = tr.update(price, ts);
       if (cx) crossings[id] = cx;
+      const ap = v.armedPause;
+      if (ap && v.detail.status === 'running' && !v.pending) {
+        if ((ap.down !== null && price <= ap.down) || (ap.up !== null && price >= ap.up)) {
+          const line = ap.down !== null && price <= ap.down ? ap.downLine : ap.upLine;
+          this.patchBot(id, { armedPause: null });
+          this.toast(`${short(sym)} crossed ${line?.toFixed(v.pricePrecision)}: pausing`, 'warn');
+          void this.pause(id, ap.opts);
+        }
+      } else if (ap && v.detail.status !== 'running') this.patchBot(id, { armedPause: null });
       const plan = v.plan;
       if (plan?.priceWatcher) {
         plan.priceWatcher.onPrice(price, ts);
@@ -961,8 +985,6 @@ export class Engine {
     if (v.detail.kind === 'spot_grid') return 'Pionex has no API pause for Spot Grid bots.';
     if (v.detail.kind !== 'futures_grid')
       return 'Cross-margin and copy bots are view-only in the Pionex API.';
-    if (v.detail.coinMargined)
-      return 'Coin-margined bots are view only in GridWatch for now: pause and resume them in Pionex.';
     if (s.caps?.botControl === 'no') return 'Add bot-control permission to enable pause/resume.';
     if (!s.caps) return 'Checking key permissions…';
     if (s.caps.botControl !== 'yes')
@@ -1104,6 +1126,68 @@ export class Engine {
       evaluate: d.evaluate,
     };
     plan.combine = plan.price ? d.combine : 'stoch_only';
+  }
+
+  /** The lines "pause at next grid line" would use right now. */
+  pauseLinesFor(botId: string) {
+    const v = this.store.get().bots[botId];
+    if (!v || !('grid' in v.detail) || !v.price) return null;
+    return nextLines(v.detail.grid, v.price, 'gauge');
+  }
+
+  /** Pause as soon as price crosses the next buy and/or sell line (watched while the app is open). */
+  armLinePause(
+    botId: string,
+    side: ArmedPause['side'],
+    opts: { keepTakeProfit: boolean; keepStopLoss: boolean },
+  ): boolean {
+    const v = this.store.get().bots[botId];
+    const n = this.pauseLinesFor(botId);
+    if (!v || !n) return false;
+    const armed: ArmedPause = {
+      side,
+      down: side === 'sell' ? null : n.down,
+      up: side === 'buy' ? null : n.up,
+      downLine: side === 'sell' ? null : n.downLine,
+      upLine: side === 'buy' ? null : n.upLine,
+      opts,
+      armedAt: Date.now(),
+    };
+    if (armed.down === null && armed.up === null) return false;
+    this.patchBot(botId, { armedPause: armed });
+    const p = v.pricePrecision;
+    const at = [
+      armed.downLine !== null ? `buy line ${armed.downLine.toFixed(p)}` : null,
+      armed.upLine !== null ? `sell line ${armed.upLine.toFixed(p)}` : null,
+    ]
+      .filter(Boolean)
+      .join(' or ');
+    this.toast(`${short(v.detail.symbol)} pauses at the ${at}. Keep the app open.`, 'warn', undefined, 5_000);
+    this.activity('pause', v.detail.symbol, `Armed: pause at the ${at}`);
+    return true;
+  }
+
+  cancelArmedPause(botId: string): void {
+    this.patchBot(botId, { armedPause: null });
+  }
+
+  /** Resume through a Pionex-side trigger at the grid lines just below and above the price. */
+  async resumeAtNextLine(botId: string): Promise<{ ok: boolean; message: string }> {
+    const v = this.store.get().bots[botId];
+    if (!v || v.detail.kind !== 'futures_grid' || !v.price) return { ok: false, message: 'No live price yet.' };
+    const n = nextLines(v.detail.grid, v.price, 'adjacent');
+    if (n.up === null && n.down === null) return { ok: false, message: 'Price is outside the grid.' };
+    const plan = this.basePlan(
+      botId,
+      v.detail.symbol,
+      v.pausePriceLocal ?? v.price,
+      v.pausedAt ?? Date.now(),
+      'edited',
+    );
+    plan.price = { up: n.up, down: n.down, executor: 'pionex', antiWick: { mode: 'none' } };
+    plan.combine = 'price_only';
+    plan.askFirst = false;
+    return this.setPlan(botId, plan);
   }
 
   quickDefaults(botId: string) {

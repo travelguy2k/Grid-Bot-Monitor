@@ -315,10 +315,41 @@ export function BotCard({ id }: { id: string }) {
           </div>
         </div>
 
-        {paused && (
+        {v.armedPause && !paused && (
           <div
-            className="mt-3 rounded-xl border border-warn/30 bg-warn/10 p-3 text-[13px]"
+            className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-warn/30 bg-warn/10 p-3 text-[13px]"
+            data-testid="armed-pause"
+          >
+            <span>
+              <span className="font-medium text-warn">Pauses at </span>
+              <span className="num">
+                {[
+                  v.armedPause.downLine !== null ? `${fmtPrice(v.armedPause.downLine, prec)} ↓` : null,
+                  v.armedPause.upLine !== null ? `${fmtPrice(v.armedPause.upLine, prec)} ↑` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' or ')}
+              </span>
+              <span className="block text-[12px] text-faint">Next grid line. Keep the app open.</span>
+            </span>
+            <button
+              type="button"
+              className="min-h-[40px] rounded-lg px-3 text-[13px] font-medium text-muted"
+              onClick={() => engine.cancelArmedPause(id)}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+        {paused && (
+          <button
+            type="button"
+            className="mt-3 block w-full rounded-xl border border-warn/30 bg-warn/10 p-3 text-left text-[13px]"
             data-testid="paused-panel"
+            aria-label="Resume trigger"
+            onClick={() =>
+              canControl ? engine.open({ kind: 'trigger', botId: id }) : engine.toast(blocked ?? 'View only')
+            }
           >
             <div className="flex items-center justify-between">
               <span className="font-medium text-warn">
@@ -343,7 +374,12 @@ export function BotCard({ id }: { id: string }) {
                 Take-profit / stop-loss stay active while paused. Funding keeps accruing.
               </div>
             )}
-          </div>
+            {canControl && (
+              <div className="mt-1.5 text-[12px] font-medium text-warn">
+                Tap to {v.plan ? 'change' : 'set'} the resume trigger
+              </div>
+            )}
+          </button>
         )}
 
         {v.lastError && <div className="mt-2 text-[12px] text-down">{v.lastError}</div>}

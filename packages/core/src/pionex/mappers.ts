@@ -197,8 +197,8 @@ export function mapFuturesGrid(
     resumeTriggers: coinMargined ? { up: down, down: up } : { up, down },
     tpSlActiveWhilePaused: { tp: d.stopProfitEnabled !== false, sl: d.stopLossEnabled !== false },
     // Cross-margin variants (cateType FULLY_HEDGING) and copy sub-bots are refused by pauseCheck; the UI shows its reason.
-    // Coin-margined grids stay view-only until their (inverted) trigger prices are supported.
-    controllable: canControl && !coinMargined,
+    // Coin-margined trigger prices are turned back into contract prices by the controller.
+    controllable: canControl,
   };
 }
 
