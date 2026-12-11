@@ -149,9 +149,12 @@ export interface AppState {
   sheet: Sheet | null;
   profileLabel: string | null;
   error: string | null;
+  /** Onboarding was opened from Settings to replace the key: the old key stays until the new one is saved. */
+  changingKey: boolean;
 }
 
 const initial: AppState = {
+  changingKey: false,
   mode: 'none',
   phase: 'loading',
   bots: {},
@@ -234,7 +237,7 @@ export class Engine {
     this.stop();
     this.mock = null;
     await kvSet('mode', 'relay');
-    this.store.set({ mode: 'relay', phase: 'ready', profileLabel: label });
+    this.store.set({ mode: 'relay', phase: 'ready', profileLabel: label, changingKey: false });
     // In the Android/Mac app requests go straight to Pionex; in a browser they need the personal relay.
     const transport = recordingTransport(
       isNative() ? nativeTransport() : relayTransport(this.store.get().settings.relayUrl),
@@ -1316,6 +1319,18 @@ export class Engine {
         };
       }),
     });
+  }
+
+  /** Open the key form to replace the API key. Settings stay; the old key is kept until the new one is saved. */
+  changeKey(): void {
+    this.stop();
+    this.store.set({ ...initial, settings: this.store.get().settings, phase: 'onboarding', changingKey: true });
+  }
+
+  /** Back out of changing the key: reconnect with the saved one. */
+  async cancelChangeKey(): Promise<void> {
+    this.store.set({ changingKey: false, phase: 'loading' });
+    await this.boot();
   }
 
   async signOut(): Promise<void> {

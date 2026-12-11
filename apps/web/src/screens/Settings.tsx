@@ -5,7 +5,7 @@ import type { Settings as S } from '../engine/settings';
 import { useStore } from '../engine/store';
 import { exportBackup, importBackup } from '../engine/vault';
 import { wipeAll } from '../platform/db';
-import { appVersion, deviceWord, isDesktop, isNative } from '../platform/native';
+import { appVersion, deviceWord, forgetBackgroundKey, isDesktop, isNative } from '../platform/native';
 import { Button, Card, Label, Segmented, Toggle } from '../ui/primitives';
 import { WidgetMockups } from '../widgets/WidgetMockups';
 
@@ -45,9 +45,15 @@ export function Settings() {
             </Button>
           )}
         </div>
-        <Button className="mt-3 w-full" onClick={() => void engine.signOut()}>
-          {mode === 'mock' ? 'Leave demo' : 'Switch account'}
-        </Button>
+        {mode === 'mock' ? (
+          <Button className="mt-3 w-full" onClick={() => void engine.signOut()}>
+            Leave demo
+          </Button>
+        ) : (
+          <Button className="mt-3 w-full" onClick={() => engine.changeKey()} data-testid="change-key">
+            Change API key
+          </Button>
+        )}
       </Card>
 
       <Card className="p-4">
@@ -414,6 +420,8 @@ export function Settings() {
               tone="down"
               onClick={async () => {
                 engine.stop();
+                // The phone/Mac app keeps the key in secure storage outside the app's data: remove it too.
+                await forgetBackgroundKey().catch(() => undefined);
                 await wipeAll();
                 location.reload();
               }}
