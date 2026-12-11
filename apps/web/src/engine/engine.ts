@@ -1135,7 +1135,7 @@ export class Engine {
         // Fall back to watching on this device so the user's intent isn't lost.
         plan.price = { ...plan.price, executor: 'device' };
       }
-    } else if (v.detail.resumeTriggers.up || v.detail.resumeTriggers.down) {
+    } else if (v.detail.resumeTriggers?.up || v.detail.resumeTriggers?.down) {
       // Moving from a Pionex-side trigger to a device-side plan: clear Pionex's.
       await this.client?.cancelResumeTrigger(botId).catch(() => undefined);
     }

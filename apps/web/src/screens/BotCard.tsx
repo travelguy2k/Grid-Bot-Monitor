@@ -338,7 +338,7 @@ export function BotCard({ id }: { id: string }) {
                     : v.plan.note}
               </div>
             )}
-            {d.kind === 'futures_grid' && (d.tpSlActiveWhilePaused.tp || d.tpSlActiveWhilePaused.sl) && (
+            {d.kind === 'futures_grid' && (d.tpSlActiveWhilePaused?.tp || d.tpSlActiveWhilePaused?.sl) && (
               <div className="mt-1 text-[12px] text-faint">
                 Take-profit / stop-loss stay active while paused. Funding keeps accruing.
               </div>

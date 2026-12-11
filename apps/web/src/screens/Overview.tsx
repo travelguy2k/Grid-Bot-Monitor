@@ -7,7 +7,19 @@ import { macdGaugeValue, portfolioToday } from '../ui/botStats';
 import { fmtAgo, fmtNum, fmtSigned, fmtTime, fmtUsd, toneClass, toneOf } from '../ui/format';
 import { Button, Card, Label, LiveNum, Pill, Sparkline } from '../ui/primitives';
 import { Tip } from '../ui/Tip';
+import { CardBoundary } from '../ui/CardBoundary';
 import { BotCard, dragTrigger, gaugeTriggers } from './BotCard';
+
+/** A bot card that can't take the rest of the app down with it. */
+function SafeBotCard({ id }: { id: string }) {
+  const symbol = useStore(engine.store, (s) => s.bots[id]?.detail.symbol);
+  const updatedAt = useStore(engine.store, (s) => s.bots[id]?.updatedAt);
+  return (
+    <CardBoundary label={symbol ? short(symbol) : 'Bot'} resetKey={updatedAt}>
+      <BotCard id={id} />
+    </CardBoundary>
+  );
+}
 
 function ConnectionPill() {
   const conn = useStore(engine.store, (s) => s.connection);
@@ -286,7 +298,7 @@ export function Overview() {
         data-testid="bot-grid"
       >
         {order.map((id) => (
-          <BotCard key={id} id={id} />
+          <SafeBotCard key={id} id={id} />
         ))}
       </div>
       {order.length === 0 && <Card className="p-6 text-center text-muted">No bots found for this key.</Card>}
