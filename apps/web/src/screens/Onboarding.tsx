@@ -4,14 +4,17 @@ import { APP_NAME } from '@gridwatch/core';
 import { engine } from '../engine/engine';
 import { useStore } from '../engine/store';
 import { saveProfile, unlock } from '../engine/vault';
-import { isNative } from '../platform/native';
+import { deviceWord, isNative } from '../platform/native';
 import { relayHealthy } from '../platform/transport';
 import { Button, Card, Label } from '../ui/primitives';
 
 type Step = 'welcome' | 'relay' | 'key';
 
 export function Onboarding() {
-  const [step, setStep] = useState<Step>('welcome');
+  const changingKey = useStore(engine.store, (s) => s.changingKey);
+  const [step, setStep] = useState<Step>(() =>
+    engine.store.get().changingKey ? (isNative() ? 'key' : 'relay') : 'welcome',
+  );
   const relayUrl = useStore(engine.store, (s) => s.settings.relayUrl);
   const [relayOk, setRelayOk] = useState<boolean | null>(null);
   const [apiKey, setApiKey] = useState('');
@@ -64,8 +67,8 @@ export function Onboarding() {
             <Card className="p-4">
               <Label>Use my Pionex account</Label>
               <p className="mt-1 text-[13px] text-muted">
-                This app talks to Pionex directly from your phone. Your key is encrypted on this device and
-                never sent anywhere else. A read-only key is enough to watch your bots.
+                This app talks to Pionex directly from your {deviceWord()}. Your key is encrypted on this
+                device and never sent anywhere else. A read-only key is enough to watch your bots.
               </p>
               <Button className="mt-3 w-full" onClick={() => setStep('key')} data-testid="connect-key">
                 Connect a key
@@ -134,7 +137,13 @@ export function Onboarding() {
             }
           }}
         >
-          <Label>2 · Add a Pionex API key</Label>
+          <Label>{changingKey ? 'Change API key' : '2 · Add a Pionex API key'}</Label>
+          {changingKey && (
+            <p className="text-[12px] text-muted" data-testid="change-key-note">
+              Paste the new key and secret. Your settings stay as they are, and the old key is kept until you
+              tap Save and connect.
+            </p>
+          )}
           <ul className="list-disc space-y-1 pl-5 text-[12px] text-muted">
             <li>Turn on Read. Add Bot trading only if you want pause/resume.</li>
             <li>Leave Withdraw and Trade off. The app can&apos;t check Withdraw for you.</li>
@@ -192,9 +201,15 @@ export function Onboarding() {
           />
           {err && <p className="text-[13px] text-down">{err}</p>}
           <div className="grid grid-cols-2 gap-2">
-            <Button tone="ghost" onClick={() => setStep(isNative() ? 'welcome' : 'relay')}>
-              Back
-            </Button>
+            {changingKey ? (
+              <Button tone="ghost" onClick={() => void engine.cancelChangeKey()}>
+                Cancel
+              </Button>
+            ) : (
+              <Button tone="ghost" onClick={() => setStep(isNative() ? 'welcome' : 'relay')}>
+                Back
+              </Button>
+            )}
             <Button type="submit" tone="accent" disabled={busy || !apiKey || !secret}>
               {busy ? 'Encrypting…' : 'Save and connect'}
             </Button>

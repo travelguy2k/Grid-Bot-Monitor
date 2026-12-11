@@ -1,7 +1,7 @@
 import { engine, short } from '../engine/engine';
 import { useStore } from '../engine/store';
-import { botToday, kindLabel, statusTone } from '../ui/botStats';
-import { fmtPrice, fmtSigned, fmtUsd, toneClass, toneOf } from '../ui/format';
+import { botToday, fmtBotAmount, kindLabel, statusTone } from '../ui/botStats';
+import { fmtPrice, fmtSigned, toneClass, toneOf } from '../ui/format';
 import { Card, Label, Pill, Sparkline } from '../ui/primitives';
 
 export function Bots() {
@@ -89,7 +89,9 @@ export function Bots() {
                         {fmtSigned(t.profit)} today
                       </div>
                       {'investment' in d && (
-                        <div className="num text-[11px] text-faint">{fmtUsd(d.investment, 0)}</div>
+                        <div className="num text-[11px] text-faint">
+                          {fmtBotAmount(v, d.investment, { digits: 0 })}
+                        </div>
                       )}
                     </div>
                   </button>

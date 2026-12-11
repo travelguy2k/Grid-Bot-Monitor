@@ -1,0 +1,102 @@
+name: Release
+
+# Push a tag like v0.1.0, or a branch named release/v0.1.0, to build a signed APK and publish it
+# on the repo's Releases page (tag v0.1.0 on that commit), with the notes in docs/releases/<version>.md.
+on:
+  push:
+    tags: ['v*']
+    branches: ['release/v*']
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Signed Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version from the tag or branch name
+        run: echo "VERSION=${GITHUB_REF_NAME#release/}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.GRIDWATCH_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.GRIDWATCH_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add the GRIDWATCH_KEYSTORE_B64 and GRIDWATCH_KEYSTORE_PASSWORD secrets first."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/gridwatch.jks"
+          echo "GRIDWATCH_KEYSTORE=$RUNNER_TEMP/gridwatch.jks" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r test
+      - name: Build web app and copy it into the Android project
+        run: |
+          pnpm --filter @gridwatch/web build
+          pnpm --filter @gridwatch/android exec cap sync android
+      - name: Unit tests
+        working-directory: apps/android/android
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Build signed APK
+        working-directory: apps/android/android
+        env:
+          GRIDWATCH_KEYSTORE_PASSWORD: ${{ secrets.GRIDWATCH_KEYSTORE_PASSWORD }}
+          GRIDWATCH_VERSION_NAME: ${{ env.VERSION }}
+        run: |
+          # Minutes since 2026-01-01: always rises, across test builds and releases.
+          export GRIDWATCH_VERSION_CODE=$(( ($(date +%s) - 1767225600) / 60 ))
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/GridWatch-${VERSION}.apk"
+          sha256sum "$RUNNER_TEMP/GridWatch-${VERSION}.apk" | sed "s#$RUNNER_TEMP/##" > "$RUNNER_TEMP/GridWatch-${VERSION}.apk.sha256"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="docs/releases/${VERSION}.md"
+          [ -f "$NOTES" ] || NOTES=/dev/null
+          gh release create "$VERSION" \
+            "$RUNNER_TEMP/GridWatch-${VERSION}.apk" \
+            "$RUNNER_TEMP/GridWatch-${VERSION}.apk.sha256" \
+            --target "$GITHUB_SHA" --title "GridWatch ${VERSION}" --notes-file "$NOTES" --prerelease
+
+  mac:
+    name: Mac app (dmg)
+    # Intel runner: the arm64 macOS pool often queues for a long time. The dmg is universal either way.
+    needs: android
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version from the tag or branch name
+        run: echo "VERSION=${GITHUB_REF_NAME#release/}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the Mac app (ad-hoc signed, not notarized)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        working-directory: apps/desktop
+        run: |
+          pnpm build
+          pnpm exec electron-builder --mac --publish never -c.extraMetadata.version=${VERSION#v}
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd apps/desktop/release
+          DMG="GridWatch-${VERSION}-mac.dmg"
+          mv GridWatch-*-mac.dmg "$DMG"
+          shasum -a 256 "$DMG" > "$DMG.sha256"
+          gh release upload "$VERSION" "$DMG" "$DMG.sha256" --clobber

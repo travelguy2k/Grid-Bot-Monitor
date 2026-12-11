@@ -5,14 +5,36 @@ import { isAllowedUrl, type HttpRequest, type HttpResponse, type Transport } fro
  * Native shells (the Android app today, the Mac app later) can call Pionex directly: no CORS, no
  * relay. Requests still pass the same endpoint allowlist before they leave the device.
  */
+/**
+ * The Mac desktop app (apps/desktop) exposes the same bridge as the Android plugin, from its preload
+ * script. Its main process sends the requests to Pionex (after the same allowlist check), keeps the
+ * key in the macOS Keychain and asks for Touch ID.
+ */
+interface DesktopBridge extends GridWatchNativePlugin {
+  request(req: HttpRequest): Promise<HttpResponse>;
+}
+const desktop: DesktopBridge | undefined = (globalThis as { gridwatchDesktop?: DesktopBridge })
+  .gridwatchDesktop;
+
+/** The Mac app (as opposed to the Android app). */
+export function isDesktop(): boolean {
+  return desktop !== undefined;
+}
+
+/** "Mac" or "phone", for text that names the device the key is kept on. */
+export function deviceWord(): string {
+  return isDesktop() ? 'Mac' : 'phone';
+}
+
 export function isNative(): boolean {
-  return Capacitor.isNativePlatform();
+  return isDesktop() || Capacitor.isNativePlatform();
 }
 
 export function nativeTransport(): Transport {
   return {
     async request(req: HttpRequest): Promise<HttpResponse> {
       if (!isAllowedUrl(req.method, req.url)) throw new Error(`Blocked: ${req.method} ${req.url}`);
+      if (desktop) return desktop.request(req);
       const res = await CapacitorHttp.request({
         method: req.method,
         url: req.url,
@@ -48,28 +70,70 @@ export interface WidgetBot {
   grid: { lower: number; upper: number; rows: number; mode: string } | null;
 }
 
+/** What the background job needs to check Stoch RSI and notify while the app is closed. */
+export interface BackgroundStochAlert {
+  enabled: boolean;
+  timeframes: string[];
+  overbought: number;
+  oversold: number;
+  requireAll: boolean;
+  rsiLength: number;
+  stochLength: number;
+  kSmoothing: number;
+  dSmoothing: number;
+}
+
 export interface WidgetSnapshot {
   ts: number;
   dayKey: string;
   equity: number | null;
   todayPnl: number | null;
   bots: WidgetBot[];
+  /** Off when notifications are off in Settings. Alerts only: the background job never pauses or resumes. */
+  stochAlert?: BackgroundStochAlert;
 }
 
 interface GridWatchNativePlugin {
   saveCredentials(o: { key: string; secret: string }): Promise<void>;
   clearCredentials(): Promise<void>;
   hasCredentials(): Promise<{ value: boolean }>;
+  loadCredentials(): Promise<{ key?: string; secret?: string }>;
+  confirmIdentity(o: { reason: string }): Promise<{ result: 'ok' | 'cancel' | 'unavailable' }>;
   writeSnapshot(o: { json: string }): Promise<void>;
   refreshNow(): Promise<void>;
+  appVersion(): Promise<{ version: string }>;
+  showNotification(o: { title: string; body: string; tag: string }): Promise<void>;
+  notificationStatus(): Promise<{ state: NotifyPermission }>;
+  requestNotifications(): Promise<{ state: NotifyPermission }>;
+  openNotificationSettings(): Promise<void>;
 }
 
-const Native = registerPlugin<GridWatchNativePlugin>('GridWatchNative');
+/** granted, prompt (can still ask) or denied (turned off in the phone's or browser's settings). */
+export type NotifyPermission = 'granted' | 'prompt' | 'denied';
+
+const Native: GridWatchNativePlugin = desktop ?? registerPlugin<GridWatchNativePlugin>('GridWatchNative');
 
 /** Lets the background job and widget read bots (read-only GETs) while the app is closed. */
 export async function shareKeyWithBackground(key: string, secret: string): Promise<void> {
   if (!isNative()) return;
   await Native.saveCredentials({ key, secret });
+}
+
+/** Fingerprint, face or screen lock (phone app). 'unavailable' in a browser or with no screen lock. */
+export async function confirmIdentity(reason: string): Promise<'ok' | 'cancel' | 'unavailable'> {
+  if (!isNative()) return 'unavailable';
+  try {
+    return (await Native.confirmIdentity({ reason })).result;
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/** The key kept in the Android Keystore (null in a browser or before the first setup). */
+export async function loadSavedKey(): Promise<{ key: string; secret: string } | null> {
+  if (!isNative()) return null;
+  const r = await Native.loadCredentials();
+  return r.key && r.secret ? { key: r.key, secret: r.secret } : null;
 }
 
 export async function forgetBackgroundKey(): Promise<void> {
@@ -80,4 +144,52 @@ export async function forgetBackgroundKey(): Promise<void> {
 export async function writeWidgetSnapshot(s: WidgetSnapshot): Promise<void> {
   if (!isNative()) return;
   await Native.writeSnapshot({ json: JSON.stringify(s) });
+}
+
+/** Android system notification (the WebView has no Notification API). Never pauses or resumes. */
+export async function nativeNotify(title: string, body: string, tag: string): Promise<void> {
+  if (!isNative()) return;
+  await Native.showNotification({ title, body, tag });
+}
+
+/** Whether alerts can show as notifications: Android's permission in the app, the browser's otherwise. */
+export async function notifyPermission(): Promise<NotifyPermission> {
+  if (isNative()) {
+    try {
+      return (await Native.notificationStatus()).state;
+    } catch {
+      return 'denied';
+    }
+  }
+  if (typeof Notification === 'undefined') return 'denied';
+  return Notification.permission === 'default' ? 'prompt' : Notification.permission;
+}
+
+export async function askNotifyPermission(): Promise<NotifyPermission> {
+  if (isNative()) {
+    try {
+      return (await Native.requestNotifications()).state;
+    } catch {
+      return 'denied';
+    }
+  }
+  if (typeof Notification === 'undefined') return 'denied';
+  const r = await Notification.requestPermission();
+  return r === 'default' ? 'prompt' : r;
+}
+
+/** Android only: GridWatch's notification page in the phone's settings. */
+export async function openNotifySettings(): Promise<void> {
+  if (isNative()) await Native.openNotificationSettings();
+}
+
+/** The installed app's version (e.g. "v0.1.5"), or null in a browser or an older app. */
+export async function appVersion(): Promise<string | null> {
+  if (!isNative()) return null;
+  try {
+    const v = (await Native.appVersion()).version;
+    return v ? (v.startsWith('v') ? v : `v${v}`) : null;
+  } catch {
+    return null;
+  }
 }

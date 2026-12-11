@@ -11,12 +11,22 @@ export function gridLevels(g: GridParams): number[] {
 /** Price of level i (0 = lower, rows = upper). Allows i outside the range for extrapolation. */
 export function levelAt(g: GridParams, i: number): number {
   if (g.mode === 'geometric') return g.lower * Math.pow(g.upper / g.lower, i / g.rows);
+  if (g.mode === 'inverse') {
+    const hi = 1 / g.lower;
+    const lo = 1 / g.upper;
+    return 1 / (hi - ((hi - lo) * i) / g.rows);
+  }
   return g.lower + ((g.upper - g.lower) * i) / g.rows;
 }
 
 /** Continuous grid coordinate: 0 at lower, rows at upper; integer part = block, fraction = position in block. */
 export function gridCoordinate(g: GridParams, price: number): number {
   if (g.mode === 'geometric') return (g.rows * Math.log(price / g.lower)) / Math.log(g.upper / g.lower);
+  if (g.mode === 'inverse') {
+    const hi = 1 / g.lower;
+    const lo = 1 / g.upper;
+    return ((hi - 1 / price) * g.rows) / (hi - lo);
+  }
   return ((price - g.lower) * g.rows) / (g.upper - g.lower);
 }
 
@@ -58,4 +68,49 @@ export function levelsForMove(g: GridParams, price: number, pctMove: number): nu
 export function roundToPrecision(price: number, precision: number): number {
   const f = Math.pow(10, precision);
   return Math.round(price * f) / f;
+}
+
+export interface NextLines {
+  /** The grid line below / above (null outside the grid). */
+  downLine: number | null;
+  upLine: number | null;
+  /** Trigger prices: just past each line by `margin` of that gap, so the line has really been crossed. */
+  down: number | null;
+  up: number | null;
+}
+
+/**
+ * The next grid lines on each side of the price.
+ * 'gauge' (running bot): the dial's buy and sell lines, one line either side of the line nearest
+ * the price (the line it last filled at holds no order).
+ * 'adjacent' (paused bot): the lines directly below and above the price.
+ */
+export function nextLines(
+  g: GridParams,
+  price: number,
+  mode: 'gauge' | 'adjacent',
+  margin = 0.05,
+): NextLines {
+  if (!(g.upper > g.lower) || g.rows < 1 || !(price > 0)) return { downLine: null, upLine: null, down: null, up: null };
+  const c = gridCoordinate(g, price);
+  let lo: number;
+  let hi: number;
+  if (mode === 'gauge') {
+    const centre = Math.round(c);
+    lo = centre - 1;
+    hi = centre + 1;
+  } else {
+    lo = Math.floor(c + 1e-9);
+    hi = Math.ceil(c - 1e-9);
+    if (lo === hi) {
+      lo--;
+      hi++;
+    }
+  }
+  const inGrid = (i: number) => i >= 0 && i <= g.rows;
+  const downLine = inGrid(lo) ? levelAt(g, lo) : null;
+  const upLine = inGrid(hi) ? levelAt(g, hi) : null;
+  const down = downLine === null ? null : downLine - margin * Math.abs(levelAt(g, lo + 1) - downLine);
+  const up = upLine === null ? null : upLine + margin * Math.abs(upLine - levelAt(g, hi - 1));
+  return { downLine, upLine, down, up };
 }

@@ -1,0 +1,38 @@
+name: Mac app
+
+# Builds the Mac app (.dmg) on demand: Actions → Mac app → Run workflow. Not run on every push, because
+# GitHub's hosted Mac machines are often unavailable and a queued Mac job would mark every push as failed.
+# Releases build it too (release.yml).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: Mac app (dmg)
+    # Intel runner: the arm64 macOS pool often queues for a long time. The dmg is universal either way.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm --filter @gridwatch/desktop typecheck
+      - name: Build the Mac app (ad-hoc signed, not notarized)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        working-directory: apps/desktop
+        run: |
+          pnpm build
+          pnpm exec electron-builder --mac --publish never -c.extraMetadata.version=0.1.0-test.${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GridWatch-mac
+          path: apps/desktop/release/*.dmg
+          if-no-files-found: error

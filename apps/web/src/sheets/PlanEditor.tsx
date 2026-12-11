@@ -15,11 +15,12 @@ import {
 } from '@gridwatch/core';
 import { engine, type BotView, type StochTf } from '../engine/engine';
 import { fmtPrice, fmtSigned } from '../ui/format';
-import { Label, Segmented, Toggle } from '../ui/primitives';
+import { TipHeading } from '../ui/InfoTip';
+import { Segmented, Toggle } from '../ui/primitives';
 
 export type PlanDraft = Omit<ResumePlan, 'id' | 'botId' | 'symbol' | 'createdAt' | 'reference'>;
 
-type ResumeKind = 'manual' | 'price' | 'stoch' | 'timer';
+type ResumeKind = 'manual' | 'price' | 'pct' | 'stoch' | 'timer';
 
 const CONDITIONS: { id: string; c: StochCondition | 'smart' }[] = [
   { id: 'smart', c: 'smart' },
@@ -27,9 +28,37 @@ const CONDITIONS: { id: string; c: StochCondition | 'smart' }[] = [
   { id: 'k_cross_down_out_of_ob', c: { kind: 'k_cross_down_out_of_ob' } },
   { id: 'kd_bull_cross_in_os', c: { kind: 'kd_bull_cross_in_os' } },
   { id: 'kd_bear_cross_in_ob', c: { kind: 'kd_bear_cross_in_ob' } },
-  { id: 'k_ge_50', c: { kind: 'k_level', op: '>=', level: 50 } },
-  { id: 'k_le_50', c: { kind: 'k_level', op: '<=', level: 50 } },
+  { id: 'k_ge', c: { kind: 'k_level', op: '>=', level: 50 } },
+  { id: 'k_le', c: { kind: 'k_level', op: '<=', level: 50 } },
 ];
+
+/** What each condition means, shown under the picker. */
+const CONDITION_HELP: Record<string, string> = {
+  smart:
+    'Picks for you from the last 5 minutes: after a rise it waits for "▼ out of OB", after a drop for "▲ out of OS".',
+  k_cross_up_out_of_os:
+    'Resumes when %K climbs back up through the oversold line: the selling looks done and price is turning up.',
+  k_cross_down_out_of_ob:
+    'Resumes when %K falls back down through the overbought line: the buying looks done and price is turning down.',
+  kd_bull_cross_in_os:
+    'Resumes when %K crosses above %D while still oversold: an early sign of a turn up (fires sooner, more false starts).',
+  kd_bear_cross_in_ob:
+    'Resumes when %K crosses below %D while still overbought: an early sign of a turn down (fires sooner, more false starts).',
+  k_ge: 'Resumes as soon as %K is at or above the level.',
+  k_le: 'Resumes as soon as %K is at or below the level.',
+};
+
+/** Which level the condition uses, its default, and the range the stepper allows. */
+function levelSpec(id: string): { def: number; min: number; max: number; name: string } | null {
+  if (id === 'k_cross_down_out_of_ob' || id === 'kd_bear_cross_in_ob')
+    return { def: 80, min: 50, max: 95, name: 'Overbought line' };
+  if (id === 'k_cross_up_out_of_os' || id === 'kd_bull_cross_in_os')
+    return { def: 20, min: 5, max: 50, name: 'Oversold line' };
+  if (id === 'k_ge' || id === 'k_le') return { def: 50, min: 5, max: 95, name: 'Level' };
+  return null;
+}
+
+const snap5 = (n: number) => Math.round(n / 5) * 5;
 
 const TIMERS = [
   { ms: 15 * 60_000, label: '15m' },
@@ -70,6 +99,9 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
   const [up, setUp] = useState(p0?.up != null ? String(p0.up) : '');
   const [down, setDown] = useState(p0?.down != null ? String(p0.down) : '');
   const [antiWick, setAntiWick] = useState<AntiWick>(p0?.antiWick ?? settings.antiWick);
+  // % option: resume when price moves this far up / down from the price now (blank = that side off).
+  const [upPct, setUpPct] = useState('1');
+  const [downPct, setDownPct] = useState('1');
   const [tfs, setTfs] = useState<StochTf[]>(
     (initial?.stoch?.timeframes as StochTf[]) ?? settings.stochResume.timeframes,
   );
@@ -79,9 +111,12 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
   const [condId, setCondId] = useState<string>(() => {
     const c = initial?.stoch?.condition;
     if (!c) return 'smart';
-    return (
-      CONDITIONS.find((x) => x.c !== 'smart' && JSON.stringify(x.c) === JSON.stringify(c))?.id ?? 'smart'
-    );
+    if (c.kind === 'k_level') return c.op === '>=' ? 'k_ge' : 'k_le';
+    return c.kind;
+  });
+  const [level, setLevel] = useState<number>(() => {
+    const c = initial?.stoch?.condition;
+    return c?.level ?? levelSpec(condId)?.def ?? 50;
   });
   const [evaluate, setEvaluate] = useState<'candle_close' | 'live'>(
     initial?.stoch?.evaluate ?? settings.stochResume.evaluate,
@@ -100,6 +135,8 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
       const n = new Set(prev);
       if (k === 'manual') return new Set(['manual']);
       n.delete('manual');
+      if (k === 'price') n.delete('pct');
+      if (k === 'pct') n.delete('price');
       if (n.has(k)) n.delete(k);
       else n.add(k);
       if (!n.size) n.add('manual');
@@ -125,10 +162,20 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
         : {}),
     };
     let error: string | null = null;
-    if (kinds.has('price')) {
-      const u = parseLevel(up);
-      const d = parseLevel(down);
-      if (Number.isNaN(u) || Number.isNaN(d)) error = 'Enter prices as positive numbers.';
+    const pctLevel = (s: string, sign: 1 | -1): string => {
+      const t = s.trim();
+      if (!t) return '';
+      const n = Number(t);
+      if (!Number.isFinite(n) || n <= 0) return 'x';
+      return String(levelFromPct(price, sign * n, v.pricePrecision));
+    };
+    if (kinds.has('price') || kinds.has('pct')) {
+      const isPct = kinds.has('pct');
+      const u = parseLevel(isPct ? pctLevel(upPct, 1) : up);
+      const d = parseLevel(isPct ? pctLevel(downPct, -1) : down);
+      if (isPct && u === null && d === null) error = 'Enter a % for up, down or both.';
+      if (Number.isNaN(u) || Number.isNaN(d))
+        error = isPct ? 'Enter percentages as positive numbers.' : 'Enter prices as positive numbers.';
       else {
         try {
           validatePriceTrigger(u, d, price);
@@ -146,10 +193,16 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
     if (kinds.has('stoch')) {
       if (!tfs.length) error = error ?? 'Pick at least one timeframe.';
       const c = CONDITIONS.find((x) => x.id === condId)!.c;
+      const condition: StochCondition =
+        c === 'smart'
+          ? smartDefaultCondition(v.move5m ?? 0)
+          : levelSpec(condId)
+            ? ({ ...c, level } as StochCondition)
+            : c;
       draft.stoch = {
         timeframes: tfs,
         required: Math.min(required, Math.max(1, tfs.length)) as 1 | 2 | 3,
-        condition: c === 'smart' ? smartDefaultCondition(v.move5m ?? 0) : c,
+        condition,
         evaluate,
       };
     }
@@ -188,10 +241,13 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
     kinds,
     up,
     down,
+    upPct,
+    downPct,
     antiWick,
     tfs,
     required,
     condId,
+    level,
     evaluate,
     combineAnd,
     timerMs,
@@ -209,19 +265,58 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
   const grid = 'grid' in v.detail ? v.detail.grid : null;
   const outside = grid && cur && (cur < grid.lower || cur > grid.upper);
 
+  const antiWickUi = (
+    <>
+      <TipHeading label="Anti-wick">
+        Stops a quick spike (a wick) from resuming the bot. <b>Instant</b>: resume the moment price touches
+        the level (Pionex can watch this even with the app closed). <b>Hold 30s</b>: price must stay past it
+        for 30 seconds. <b>1m close</b>: a 1-minute candle must close past it.
+      </TipHeading>
+      <Segmented
+        size="sm"
+        label="Anti-wick"
+        value={antiWick.mode === 'hold' ? 'hold' : antiWick.mode}
+        options={[
+          { value: 'none', label: 'Instant' },
+          { value: 'hold', label: 'Hold 30s' },
+          { value: 'candle_close_1m', label: '1m close' },
+        ]}
+        onChange={(m) =>
+          setAntiWick(
+            m === 'hold'
+              ? { mode: 'hold', ms: 30_000 }
+              : m === 'none'
+                ? { mode: 'none' }
+                : { mode: 'candle_close_1m' },
+          )
+        }
+      />
+      {antiWick.mode !== 'none' && (
+        <p className="text-[11px] text-faint">
+          Anti-wick needs this device to watch, so the trigger is not sent to Pionex.
+        </p>
+      )}
+    </>
+  );
+
   const ui = (
     <div className="space-y-4">
       <div>
-        <Label>Auto-resume</Label>
+        <TipHeading label="Auto-resume">
+          <b>None</b>: stays paused until you resume it. <b>Price</b>: resumes when price reaches a level you
+          set. <b>%</b>: resumes when price moves a set percent up or down from now. <b>Stoch RSI</b>: resumes
+          when momentum turns (see below). <b>Timer</b>: resumes after a set time. Pick more than one and they
+          work together.
+        </TipHeading>
         <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Auto-resume options">
-          {(['manual', 'price', 'stoch', 'timer'] as ResumeKind[]).map((k) => (
+          {(['manual', 'price', 'pct', 'stoch', 'timer'] as ResumeKind[]).map((k) => (
             <button
               key={k}
               aria-pressed={kinds.has(k)}
               onClick={() => toggleKind(k)}
               className={`min-h-[40px] rounded-full border px-3.5 text-[13px] font-medium ${kinds.has(k) ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong text-muted'}`}
             >
-              {{ manual: 'None', price: 'Price', stoch: 'Stoch RSI', timer: 'Timer' }[k]}
+              {{ manual: 'None', price: 'Price', pct: '%', stoch: 'Stoch RSI', timer: 'Timer' }[k]}
             </button>
           ))}
         </div>
@@ -293,35 +388,72 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
               </button>
             )}
           </div>
-          <Segmented
-            size="sm"
-            label="Anti-wick"
-            value={antiWick.mode === 'hold' ? 'hold' : antiWick.mode}
-            options={[
-              { value: 'none', label: 'Instant' },
-              { value: 'hold', label: 'Hold 30s' },
-              { value: 'candle_close_1m', label: '1m close' },
-            ]}
-            onChange={(m) =>
-              setAntiWick(
-                m === 'hold'
-                  ? { mode: 'hold', ms: 30_000 }
-                  : m === 'none'
-                    ? { mode: 'none' }
-                    : { mode: 'candle_close_1m' },
-              )
-            }
-          />
-          {antiWick.mode !== 'none' && (
-            <p className="text-[11px] text-faint">
-              Anti-wick needs this device to watch, so the trigger is not sent to Pionex.
-            </p>
-          )}
+          {antiWickUi}
+        </div>
+      )}
+
+      {kinds.has('pct') && (
+        <div className="space-y-2 rounded-2xl bg-surface-2 p-3" data-testid="pct-panel">
+          <div className="flex items-center justify-between text-[12px] text-muted">
+            <span>Price now</span>
+            <span className="num text-text">{fmtPrice(cur, prec)}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                ['up', upPct, setUpPct, 'text-up', 'Resume if up', 1],
+                ['down', downPct, setDownPct, 'text-down', 'Resume if down', -1],
+              ] as const
+            ).map(([key, val, set, tone, label, sign]) => {
+              const n = Number(val);
+              const ok = val.trim() !== '' && Number.isFinite(n) && n > 0 && cur > 0;
+              return (
+                <label key={key} className="block">
+                  <span className={`text-[12px] ${tone}`}>{label}</span>
+                  <div className="relative mt-1">
+                    <input
+                      inputMode="decimal"
+                      value={val}
+                      onChange={(e) => set(e.target.value)}
+                      placeholder="off"
+                      className="num h-11 w-full rounded-xl border border-border-strong bg-surface px-3 pr-8 text-[15px]"
+                      aria-label={`${label} percent`}
+                    />
+                    <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-faint">
+                      %
+                    </span>
+                  </div>
+                  <span className="num text-[11px] text-faint">
+                    {ok ? `at ${fmtPrice(levelFromPct(cur, sign * n, prec), prec)}` : 'off'}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[0.5, 1, 2, 3, 5].map((pct) => (
+              <button
+                key={pct}
+                className="min-h-[36px] rounded-full border border-border-strong px-3 text-[12px]"
+                onClick={() => {
+                  setUpPct(String(pct));
+                  setDownPct(String(pct));
+                }}
+              >
+                ±{pct}%
+              </button>
+            ))}
+          </div>
+          {antiWickUi}
         </div>
       )}
 
       {kinds.has('stoch') && (
         <div className="space-y-2 rounded-2xl bg-surface-2 p-3">
+          <TipHeading label="Timeframes">
+            Which candles to watch. 5m reacts fastest but is noisy; 1h is slower and steadier. The number is
+            Stoch RSI %K right now (0–100): above 80 is overbought, below 20 oversold.
+          </TipHeading>
           <div className="flex gap-1.5">
             {(['5m', '15m', '1h'] as StochTf[]).map((tf) => (
               <button
@@ -336,6 +468,12 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             ))}
           </div>
           {tfs.length > 1 && (
+            <TipHeading label="How many timeframes">
+              <b>Any 1</b>: resume when any one picked timeframe meets the condition. <b>All</b>: wait until
+              every picked timeframe does (fewer false starts, later resume).
+            </TipHeading>
+          )}
+          {tfs.length > 1 && (
             <Segmented
               size="sm"
               label="How many timeframes"
@@ -349,9 +487,17 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
               onChange={(n) => setRequired(Number(n) as 1 | 2 | 3)}
             />
           )}
+          <TipHeading label="Condition">
+            <b>%K</b> is the fast Stoch RSI line, <b>%D</b> its slower average. <b>OB</b> = overbought (high,
+            buying may be running out), <b>OS</b> = oversold (low, selling may be running out).
+          </TipHeading>
           <select
             value={condId}
-            onChange={(e) => setCondId(e.target.value)}
+            onChange={(e) => {
+              setCondId(e.target.value);
+              const spec = levelSpec(e.target.value);
+              if (spec) setLevel(spec.def);
+            }}
             className="h-11 w-full rounded-xl border border-border-strong bg-surface px-3 text-[14px]"
             aria-label="Stoch RSI condition"
           >
@@ -359,10 +505,58 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
               <option key={c.id} value={c.id}>
                 {c.c === 'smart'
                   ? `Smart: ${describeCondition(smartDefaultCondition(v.move5m ?? 0))}`
-                  : describeCondition(c.c)}
+                  : describeCondition(c.c.kind === 'k_level' ? { ...c.c, level } : c.c)}
               </option>
             ))}
           </select>
+          <p className="text-[12px] leading-snug text-faint" data-testid="condition-help">
+            {CONDITION_HELP[condId]}
+          </p>
+          {levelSpec(condId) &&
+            (() => {
+              const spec = levelSpec(condId)!;
+              return (
+                <div className="flex items-center justify-between gap-2" data-testid="stoch-level">
+                  <TipHeading label={spec.name}>
+                    The %K value the condition uses, in steps of 5. Higher overbought lines (85, 90) wait for
+                    a stronger move before resuming; lower oversold lines (15, 10) do the same on the way
+                    down.
+                  </TipHeading>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="Lower level by 5"
+                      disabled={level <= spec.min}
+                      onClick={() => setLevel((l) => Math.max(spec.min, snap5(l) - 5))}
+                      className="h-10 w-10 rounded-full border border-border-strong text-[18px] disabled:opacity-30"
+                    >
+                      −
+                    </button>
+                    <span
+                      className="num w-10 text-center text-[17px] font-semibold"
+                      data-testid="stoch-level-value"
+                    >
+                      {level}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Raise level by 5"
+                      disabled={level >= spec.max}
+                      onClick={() => setLevel((l) => Math.min(spec.max, snap5(l) + 5))}
+                      className="h-10 w-10 rounded-full border border-border-strong text-[18px] disabled:opacity-30"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          <TipHeading label="Check">
+            <b>On candle close</b>: only counts once the candle has finished, so a brief spike can't trigger
+            it.
+            <b> Live</b>: checks the candle still forming; faster, but the reading can change (repaint) before
+            the candle closes.
+          </TipHeading>
           <Segmented
             size="sm"
             label="Evaluate"
@@ -373,7 +567,13 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             ]}
             onChange={setEvaluate}
           />
-          {kinds.has('price') && (
+          {(kinds.has('price') || kinds.has('pct')) && (
+            <TipHeading label="Combine with price">
+              <b>OR</b>: whichever happens first resumes the bot. <b>AND</b>: both the price level and the
+              Stoch RSI condition must be true.
+            </TipHeading>
+          )}
+          {(kinds.has('price') || kinds.has('pct')) && (
             <Segmented
               size="sm"
               label="Combine"
@@ -390,6 +590,10 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
 
       {kinds.has('timer') && (
         <div className="space-y-2 rounded-2xl bg-surface-2 p-3">
+          <TipHeading label="Timer">
+            Resume after this long. <b>Whichever first</b>: the timer or your other trigger, whichever comes
+            first. <b>Only after timer</b>: your other trigger only counts once the time is up.
+          </TipHeading>
           <Segmented
             size="sm"
             label="Timer"
@@ -397,7 +601,7 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             options={TIMERS.map((t) => ({ value: String(t.ms), label: t.label }))}
             onChange={(x) => setTimerMs(Number(x))}
           />
-          {(kinds.has('price') || kinds.has('stoch')) && (
+          {(kinds.has('price') || kinds.has('pct') || kinds.has('stoch')) && (
             <Segmented
               size="sm"
               label="Timer mode"

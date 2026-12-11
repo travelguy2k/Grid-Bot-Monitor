@@ -18,9 +18,12 @@ export function StochChips({
   stoch,
   nextClose,
   onTap,
+  onSelect,
   dense = false,
   highlight,
 }: {
+  /** Tap a chip to pick it (e.g. the gauge arc's timeframe) instead of opening details. */
+  onSelect?: (tf: StochTf) => void;
   /** Timeframe shown on the gauge's Stoch arc; its chip gets an outline. */
   highlight?: StochTf;
   /** Dense: narrow chips for the row between the Pause buttons (cross shown as a coloured ✕ only). */
@@ -30,9 +33,10 @@ export function StochChips({
   onTap?: () => void;
 }) {
   const tfs: StochTf[] = ['5m', '15m', '1h'];
+  const Outer = onSelect ? 'div' : 'button';
   return (
-    <button
-      onClick={onTap}
+    <Outer
+      {...(onSelect ? { role: 'group' } : { onClick: onTap })}
       className={`flex w-full min-w-0 flex-1 text-left ${dense ? 'gap-1' : 'gap-1.5'}`}
       aria-label="Stoch RSI readings"
       data-testid="stoch-chips"
@@ -40,13 +44,23 @@ export function StochChips({
       {tfs.map((tf) => {
         const r = stoch[tf];
         const z = zoneStyle(r);
+        const Chip = onSelect ? 'button' : 'span';
         return (
-          <span
+          <Chip
             key={tf}
+            {...(onSelect
+              ? {
+                  type: 'button' as const,
+                  onClick: () => onSelect(tf),
+                  'aria-pressed': highlight === tf,
+                  'aria-label': `Show ${tf} Stoch RSI on the gauge`,
+                  'data-testid': `stoch-chip-${tf}`,
+                }
+              : {})}
             className={`flex min-w-0 flex-1 flex-col justify-center rounded-xl ${dense ? 'min-h-[72px] items-center px-1 py-1' : 'min-h-[40px] px-2 py-1'}`}
             style={{
               background: z.bg,
-              boxShadow: highlight === tf ? 'inset 0 0 0 1.5px var(--border-strong)' : undefined,
+              boxShadow: highlight === tf ? 'inset 0 0 0 2px var(--accent)' : undefined,
             }}
           >
             <span
@@ -69,7 +83,10 @@ export function StochChips({
               >
                 {r ? (
                   <>
-                    <span className="text-[17px]">{r.k.toFixed(0)}</span>
+                    <span className="text-[17px]" title="%K / %D">
+                      {r.k.toFixed(0)}
+                      <span className="text-[11px] opacity-70"> / {r.d.toFixed(0)}</span>
+                    </span>
                     <span className="text-[11px] whitespace-nowrap">
                       {arrow(r)}
                       {r.zone !== 'neutral' && ` ${r.zone === 'overbought' ? 'OB' : 'OS'}`}
@@ -83,7 +100,8 @@ export function StochChips({
               <span className="num text-[13px] font-medium" style={{ color: z.color }}>
                 {r ? (
                   <>
-                    {r.k.toFixed(0)} {arrow(r)}
+                    {r.k.toFixed(0)}
+                    <span className="text-[10px] opacity-70"> / {r.d.toFixed(0)}</span> {arrow(r)}
                     {r.zone !== 'neutral' && (
                       <span className={`text-[10px] ${dense ? 'ml-0.5' : 'ml-1'}`}>
                         {r.zone === 'overbought' ? 'OB' : 'OS'}
@@ -95,9 +113,9 @@ export function StochChips({
                 )}
               </span>
             )}
-          </span>
+          </Chip>
         );
       })}
-    </button>
+    </Outer>
   );
 }

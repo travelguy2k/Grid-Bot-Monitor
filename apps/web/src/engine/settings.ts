@@ -1,3 +1,4 @@
+import { DEFAULT_STOCH_ALERT, type StochAlertRule } from '@gridwatch/core';
 import {
   DEFAULTS,
   DEFAULT_QUICK_PAUSE,
@@ -39,11 +40,17 @@ export interface Settings {
   /** Stoch RSI %K as a second arc inside the grid gauge: 0 at the left end, 100 at the right. */
   gaugeStochArc: boolean;
   gaugeStochArcTf: '5m' | '15m' | '1h';
+  /** Glow the Stoch RSI arc when %K is below this or above 100 minus this. 0 = off. */
+  stochGlowLevel: number;
   /** MACD histogram as an inner arc, centred at the top: right/green when positive, left/red when negative. */
   gaugeMacdArc: boolean;
   gaugeStochRings: boolean;
   perCardGauge: Record<string, boolean>;
   showStoch: boolean;
+  /** Show the ⓘ tips next to labels. */
+  showTips: boolean;
+  /** Coin-margined bots: show their amounts in the coin (as Pionex does) or converted to USDT. */
+  coinMarginUnits: 'coin' | 'usdt';
   perCardStoch: Record<string, boolean>;
   stoch: StochRsiSettings;
   stochPerSymbol: Record<string, Partial<StochRsiSettings>>;
@@ -65,6 +72,8 @@ export interface Settings {
   pushEnabled: boolean;
   pushUrl: string;
   notifications: boolean;
+  /** Stoch RSI overbought / oversold alerts (alerts only, never pause or resume). */
+  stochAlert: StochAlertRule;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -74,10 +83,13 @@ export const DEFAULT_SETTINGS: Settings = {
   indicatorBackdrop: { stoch: false, macd: false, bollinger: false, timeframe: '5m' },
   gaugeStochArc: true,
   gaugeStochArcTf: '5m',
+  stochGlowLevel: 10,
   gaugeMacdArc: true,
   gaugeStochRings: true,
   perCardGauge: {},
   showStoch: true,
+  showTips: true,
+  coinMarginUnits: 'coin',
   perCardStoch: {},
   stoch: { ...DEFAULT_STOCH_RSI },
   stochPerSymbol: {},
@@ -115,4 +127,5 @@ export const DEFAULT_SETTINGS: Settings = {
   pushEnabled: false,
   pushUrl: '',
   notifications: false,
+  stochAlert: { ...DEFAULT_STOCH_ALERT },
 };

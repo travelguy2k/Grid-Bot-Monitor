@@ -4,8 +4,17 @@ import { useStore } from '../engine/store';
 import { GridGauge, type GaugeTrigger } from '../ui/GridGauge';
 import { IndicatorBackdrop } from '../ui/IndicatorBackdrop';
 import { PausedCounter } from '../ui/PausedCounter';
+import { Tip } from '../ui/Tip';
 import { StochChips } from '../ui/StochChips';
-import { botToday, kindLabel, kindShort, liqDistancePct, macdGaugeValue, statusTone } from '../ui/botStats';
+import {
+  botToday,
+  fmtBotAmount,
+  kindLabel,
+  kindShort,
+  liqDistancePct,
+  macdGaugeValue,
+  statusTone,
+} from '../ui/botStats';
 import { fmtTokens, fmtDuration, fmtNum, fmtPrice, fmtSigned, fmtUsd, toneClass, toneOf } from '../ui/format';
 import { BoltIcon, Card, HoldButton, LiveNum, PauseIcon, Pill, PlayIcon } from '../ui/primitives';
 
@@ -170,7 +179,10 @@ export function BotCard({ id }: { id: string }) {
                   className="absolute top-0 left-1 z-10 flex min-h-[32px] flex-col items-start text-left"
                   onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'profit_today' })}
                 >
-                  <span className="label">Today</span>
+                  <span className="label flex items-center">
+                    Today
+                    <Tip title={'Today'} text={"This bot's grid profit today in USDT."} />
+                  </span>
                   <span className={`num text-[15px] font-semibold ${toneClass[toneOf(today.profit)]}`}>
                     {fmtSigned(today.profit, 2)}
                   </span>
@@ -179,11 +191,29 @@ export function BotCard({ id }: { id: string }) {
                   className="absolute top-0 right-1 z-10 flex min-h-[32px] flex-col items-end text-right"
                   onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'apr_today' })}
                 >
-                  <span className="label">APR</span>
+                  <span className="label flex items-center">
+                    <Tip
+                      title={'APR'}
+                      text={
+                        "This bot's grid profit today, as a yearly rate on its investment. Faded early in the day."
+                      }
+                    />
+                    APR
+                  </span>
                   <span className={`num text-[15px] font-semibold ${today.aprEarly ? 'opacity-50' : ''}`}>
                     {today.apr === null ? '—' : `${fmtNum(today.apr, 0)}%`}
                   </span>
                 </button>
+                {!paused && (
+                  <span className="absolute top-[52px] left-1 z-10">
+                    <Tip
+                      title={'Grid gauge'}
+                      text={
+                        'Three grid lines: buy on the left, the current line at the top, sell on the right. The pointer is the price; the centre shows grids completed today and flashes BUY or SELL when a line fills. The inner arcs are Stoch RSI (S) and MACD (M): tap S or M for what they show.'
+                      }
+                    />
+                  </span>
+                )}
                 {paused ? (
                   <PausedCounter
                     grid={d.grid}
@@ -238,39 +268,88 @@ export function BotCard({ id }: { id: string }) {
             {/* One slim stats line; each item still opens its detail sheet. */}
             <div className="grid grid-cols-3 gap-x-2 text-[12px]" data-testid="stats-line">
               <button
-                className="flex min-h-[32px] items-center gap-1"
+                className="flex min-h-[32px] items-center gap-1 justify-self-start"
                 onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'tokens_today' })}
               >
-                <span className="text-faint">{d.base}</span>
+                <span className="text-faint">
+                  {d.kind === 'futures_grid' && d.coinMargined ? d.marginCoin : d.base}
+                </span>
                 <span className={`num font-medium ${toneClass[toneOf(today.tokens)]}`}>
                   {fmtTokens(today.tokens)}
                 </span>
+                <Tip
+                  title={'Coins earned today'}
+                  text={'Coins this grid has added to (or taken from) its holdings today.'}
+                />
               </button>
               {isFutures && (
-                <span className="flex min-h-[32px] items-center gap-1">
+                <span className="flex min-h-[32px] items-center gap-1 justify-self-center">
                   <span className="text-faint">uPnL</span>
                   <span className={`num font-medium ${toneClass[toneOf(d.unrealizedPnl)]}`}>
-                    {fmtSigned(d.unrealizedPnl, 2)}
+                    {fmtBotAmount(v, d.unrealizedPnl, { signed: true })}
                   </span>
+                  <Tip
+                    title={'uPnL'}
+                    text={
+                      "Unrealized profit or loss on the bot's open futures position: what you'd make or lose if it closed at the current price."
+                    }
+                  />
                 </span>
               )}
               {isFutures && (
                 <span
-                  className={`flex min-h-[32px] items-center gap-1 ${liq !== null && liq < settings.liqWarnPct ? 'text-warn' : ''}`}
+                  className={`flex min-h-[32px] items-center gap-1 justify-self-end ${liq !== null && liq < settings.liqWarnPct ? 'text-warn' : ''}`}
                   title={`Position ${fmtNum(d.position, 2)}`}
                 >
                   <span className="text-faint">Liq</span>
                   <span className="num font-medium">{liq === null ? '—' : `${fmtNum(liq, 1)}%`}</span>
+                  <Tip
+                    title={'Liq'}
+                    text={
+                      'How far price is from the liquidation price, in %. Below your warning level it turns amber.'
+                    }
+                  />
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        {paused && (
+        {v.armedPause && !paused && (
           <div
-            className="mt-3 rounded-xl border border-warn/30 bg-warn/10 p-3 text-[13px]"
+            className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-warn/30 bg-warn/10 p-3 text-[13px]"
+            data-testid="armed-pause"
+          >
+            <span>
+              <span className="font-medium text-warn">Pauses at </span>
+              <span className="num">
+                {[
+                  v.armedPause.downLine !== null ? `${fmtPrice(v.armedPause.downLine, prec)} ↓` : null,
+                  v.armedPause.upLine !== null ? `${fmtPrice(v.armedPause.upLine, prec)} ↑` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' or ')}
+              </span>
+              <span className="block text-[12px] text-faint">Next grid line. Keep the app open.</span>
+            </span>
+            <button
+              type="button"
+              className="min-h-[40px] rounded-lg px-3 text-[13px] font-medium text-muted"
+              onClick={() => engine.cancelArmedPause(id)}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+        {paused && (
+          <button
+            type="button"
+            className="mt-3 block w-full rounded-xl border border-warn/30 bg-warn/10 p-3 text-left text-[13px]"
             data-testid="paused-panel"
+            aria-label="Resume trigger"
+            onClick={() =>
+              canControl ? engine.open({ kind: 'trigger', botId: id }) : engine.toast(blocked ?? 'View only')
+            }
           >
             <div className="flex items-center justify-between">
               <span className="font-medium text-warn">
@@ -290,12 +369,17 @@ export function BotCard({ id }: { id: string }) {
                     : v.plan.note}
               </div>
             )}
-            {d.kind === 'futures_grid' && (d.tpSlActiveWhilePaused.tp || d.tpSlActiveWhilePaused.sl) && (
+            {d.kind === 'futures_grid' && (d.tpSlActiveWhilePaused?.tp || d.tpSlActiveWhilePaused?.sl) && (
               <div className="mt-1 text-[12px] text-faint">
                 Take-profit / stop-loss stay active while paused. Funding keeps accruing.
               </div>
             )}
-          </div>
+            {canControl && (
+              <div className="mt-1.5 text-[12px] font-medium text-warn">
+                Tap to {v.plan ? 'change' : 'set'} the resume trigger
+              </div>
+            )}
+          </button>
         )}
 
         {v.lastError && <div className="mt-2 text-[12px] text-down">{v.lastError}</div>}
@@ -318,7 +402,22 @@ export function BotCard({ id }: { id: string }) {
             {left}
             <div className="flex min-w-0 flex-1 flex-col">
               {rowStoch && (left || right) && (
-                <div className="mb-0.5 text-center text-[10px] leading-none text-faint">Stoch RSI</div>
+                <div className="mb-0.5 flex items-center justify-center text-[10px] leading-none text-faint">
+                  <button
+                    type="button"
+                    className="-my-[11px] min-h-[32px] py-[11px] underline decoration-dotted underline-offset-2"
+                    onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'stoch' })}
+                  >
+                    Stoch RSI
+                  </button>
+                  <Tip
+                    title={'Stoch RSI'}
+                    text={
+                      'Momentum per timeframe (0–100), shown as %K / %D. Above 80 (red) is overbought, below 20 (green) oversold. ✕ means %K just crossed %D. Tap a chip to show that timeframe on the gauge arc (outlined); tap "Stoch RSI" for details.'
+                    }
+                    className="-my-1"
+                  />
+                </div>
               )}
               {rowStoch && (
                 <StochChips
@@ -327,6 +426,11 @@ export function BotCard({ id }: { id: string }) {
                   stoch={v.stoch}
                   nextClose={v.nextClose}
                   onTap={() => engine.open({ kind: 'stat', botId: id, stat: 'stoch' })}
+                  onSelect={
+                    showGauge && settings.gaugeStochArc
+                      ? (tf) => void engine.updateSettings({ gaugeStochArcTf: tf })
+                      : undefined
+                  }
                 />
               )}
             </div>

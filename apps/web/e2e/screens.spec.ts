@@ -79,6 +79,15 @@ test('a short tap never pauses', async ({ page }) => {
   await expect(page.getByTestId('bot-card-XRP').getByText('Running')).toBeVisible();
 });
 
+test('tapping a Stoch chip switches the gauge arc timeframe', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page, 'dark');
+  const chip = page.getByTestId('stoch-chip-15m').first();
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('stoch-arc').first()).toHaveAttribute('aria-label', /15m/);
+});
+
 test('widget previews', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openDemo(page);
@@ -87,4 +96,25 @@ test('widget previews', async ({ page }) => {
   await page.getByTestId('widgets').screenshot({ path: `${OUT}/widgets-android.png` });
   await page.getByRole('radio', { name: 'macOS' }).click();
   await page.getByTestId('widgets').screenshot({ path: `${OUT}/widgets-mac.png` });
+});
+
+test('pause at next grid line, then resume at next grid line', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  await page.getByTestId('pause-XRP').click();
+  await page.getByRole('radio', { name: 'At next grid line' }).click();
+  await expect(page.getByTestId('line-pause-preview')).toContainText('buy line');
+  await expect(page.getByTestId('line-pause-preview')).toContainText('sell line');
+  await page.screenshot({ path: `${OUT}/sheet-pause-line-390.png` });
+  await hold(page, 'confirm-pause');
+  await expect(page.getByTestId('armed-pause')).toBeVisible();
+  // Push price through the next line in the demo: the armed pause fires.
+  await page.getByRole('button', { name: 'XRP spike +3%' }).click();
+  await expect(page.getByTestId('paused-panel')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('paused-panel').click();
+  await expect(page.getByTestId('trigger-sheet')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByTestId('resume-XRP').click();
+  await hold(page, 'resume-next-line');
+  await expect(page.getByTestId('paused-panel')).toContainText('Pionex is watching', { timeout: 15_000 });
 });

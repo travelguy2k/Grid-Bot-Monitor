@@ -14,6 +14,7 @@ import {
   evaluatePlan,
   finalDayApr,
   dayLengthMs,
+  nextLines,
   priceExecutorFor,
   quickPauseDefaultFor,
   quickPauseLevels,
@@ -35,18 +36,30 @@ import {
   type Transport,
 } from '@gridwatch/core';
 import { PauseLedger, type PauseRecord } from './pauseLedger';
+import {
+  EMPTY_STOCH_ALERT_STATE,
+  checkStochAlert,
+  describeStochAlert,
+  type StochAlertReadings,
+  type StochAlertState,
+} from '@gridwatch/core';
 import { MockClock, MockPionex } from '@gridwatch/core/mock';
 import { webSigner, newId } from '../platform/crypto';
 import { db, kvGet, kvSet } from '../platform/db';
 import {
   forgetBackgroundKey,
+  confirmIdentity,
+  isDesktop,
   isNative,
+  loadSavedKey,
+  nativeNotify,
   nativeTransport,
   shareKeyWithBackground,
   writeWidgetSnapshot,
   type WidgetSnapshot,
 } from '../platform/native';
 import { relayTransport } from '../platform/transport';
+import { dataCheckText, recordingTransport } from './dataCheck';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
 
@@ -61,6 +74,17 @@ export interface PlanRuntime {
   stoch: StochConditionTracker | null;
   status: 'pionex' | 'watching' | 'asking' | 'fired' | 'failed';
   note: string | null;
+}
+
+export interface ArmedPause {
+  side: 'buy' | 'sell' | 'either';
+  /** Pause once price is at or below / at or above these (just past the line). */
+  down: number | null;
+  up: number | null;
+  downLine: number | null;
+  upLine: number | null;
+  opts: { keepTakeProfit: boolean; keepStopLoss: boolean };
+  armedAt: number;
 }
 
 export interface BotView {
@@ -81,6 +105,8 @@ export interface BotView {
   /** Pause line and same-price lots for the paused counter (this device only). */
   pauseRecord: PauseRecord | null;
   pending: 'pausing' | 'resuming' | null;
+  /** "Pause at the next grid line": watched on this device while the app is open. */
+  armedPause: ArmedPause | null;
   lastError: string | null;
   updatedAt: number;
   pricePrecision: number;
@@ -137,9 +163,12 @@ export interface AppState {
   sheet: Sheet | null;
   profileLabel: string | null;
   error: string | null;
+  /** Onboarding was opened from Settings to replace the key: the old key stays until the new one is saved. */
+  changingKey: boolean;
 }
 
 const initial: AppState = {
+  changingKey: false,
   mode: 'none',
   phase: 'loading',
   bots: {},
@@ -176,12 +205,15 @@ export class Engine {
   private mock: MockPionex | null = null;
   private clock = { now: () => Date.now() };
   private timers: number[] = [];
+  private cleanups: (() => void)[] = [];
   private sources: EventSource[] = [];
   private spikes = new Map<string, SpikeDetector>();
   private crossers = new Map<string, CrossingTracker>();
   private candles = new Map<string, Record<Timeframe, CandleBuilder>>();
   private livePrice = new Map<string, { price: number; ts: number }>();
   private ledger = new PauseLedger();
+  /** Stoch RSI alert state per market symbol. */
+  private stochAlertState = new Map<string, StochAlertState>();
   private dedupe = new AlertDeduper();
   private lastWatchedAt = Date.now();
   private plansStore: Record<string, { plan: ResumePlan; pausedAt: number }> = {};
@@ -196,7 +228,10 @@ export class Engine {
     applyTheme(settings.theme);
     const mode = await kvGet<'mock' | 'relay'>('mode');
     const profile = await kvGet<{ label: string }>('profile');
+    // The phone app keeps the key in the Android Keystore: open straight to your bots.
+    const stored = mode === 'mock' ? null : await loadSavedKey().catch(() => null);
     if (mode === 'mock') await this.startMock();
+    else if (stored) await this.startRelay(stored.key, stored.secret, profile?.label ?? 'Pionex');
     else if (mode === 'relay' && profile)
       this.store.set({ phase: 'locked', mode: 'relay', profileLabel: profile.label });
     else this.store.set({ phase: 'onboarding' });
@@ -216,9 +251,11 @@ export class Engine {
     this.stop();
     this.mock = null;
     await kvSet('mode', 'relay');
-    this.store.set({ mode: 'relay', phase: 'ready', profileLabel: label });
+    this.store.set({ mode: 'relay', phase: 'ready', profileLabel: label, changingKey: false });
     // In the Android/Mac app requests go straight to Pionex; in a browser they need the personal relay.
-    const transport = isNative() ? nativeTransport() : relayTransport(this.store.get().settings.relayUrl);
+    const transport = recordingTransport(
+      isNative() ? nativeTransport() : relayTransport(this.store.get().settings.relayUrl),
+    );
     await this.connect(transport, { key: apiKey, secret });
     // Let the background check and home-screen widget read bots while the app is closed (read-only GETs).
     shareKeyWithBackground(apiKey, secret).catch(() => undefined);
@@ -227,6 +264,8 @@ export class Engine {
   stop(): void {
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
+    for (const c of this.cleanups) c();
+    this.cleanups = [];
     for (const s of this.sources) s.close();
     this.sources = [];
     this.client = null;
@@ -289,6 +328,7 @@ export class Engine {
           pausedAt: null,
           pausePriceLocal: null,
           pauseRecord: null,
+          armedPause: null,
           pending: null,
           lastError: null,
           updatedAt: 0,
@@ -371,6 +411,10 @@ export class Engine {
       );
       return;
     }
+    if (isNative()) {
+      this.startPolledFeed(symbols);
+      return;
+    }
     const base = this.store.get().settings.relayUrl.replace(/\/$/, '');
     for (const sym of symbols) {
       const es = new EventSource(`${base}/stream?symbol=${encodeURIComponent(sym)}`);
@@ -389,6 +433,41 @@ export class Engine {
       };
       this.sources.push(es);
     }
+  }
+
+  /**
+   * Phone and Mac apps: no relay and no trade stream, so read the latest 1-minute candle from Pionex every few
+   * seconds (price, grid crossings, the forming candle), and re-load all candles every minute so
+   * Stoch RSI and MACD use Pionex's own closes. Paused while the app is in the background.
+   */
+  private startPolledFeed(symbols: string[]): void {
+    // The Mac app keeps watching with its window hidden; the phone app pauses in the background.
+    const visible = () => isDesktop() || document.visibilityState === 'visible';
+    const poll = async () => {
+      if (!this.client || !visible()) return;
+      for (const sym of symbols) {
+        try {
+          const k = await this.client.klines(sym, '1m', 2);
+          const last = k[k.length - 1];
+          if (last) this.onTrade(sym, last.close, Date.now());
+        } catch {
+          /* try again on the next poll */
+        }
+      }
+    };
+    const resync = () => {
+      if (visible()) for (const sym of symbols) void this.seedCandles(sym);
+    };
+    void poll();
+    this.timers.push(window.setInterval(() => void poll(), 5_000));
+    this.timers.push(window.setInterval(resync, 60_000));
+    const onVis = () => {
+      if (!visible()) return;
+      resync();
+      void poll();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    this.cleanups.push(() => document.removeEventListener('visibilitychange', onVis));
   }
 
   private spikeThresholds(sym: string) {
@@ -444,6 +523,15 @@ export class Engine {
       if (!tr) this.crossers.set(id, (tr = new CrossingTracker(v.detail.grid)));
       const cx = tr.update(price, ts);
       if (cx) crossings[id] = cx;
+      const ap = v.armedPause;
+      if (ap && v.detail.status === 'running' && !v.pending) {
+        if ((ap.down !== null && price <= ap.down) || (ap.up !== null && price >= ap.up)) {
+          const line = ap.down !== null && price <= ap.down ? ap.downLine : ap.upLine;
+          this.patchBot(id, { armedPause: null });
+          this.toast(`${short(sym)} crossed ${line?.toFixed(v.pricePrecision)}: pausing`, 'warn');
+          void this.pause(id, ap.opts);
+        }
+      } else if (ap && v.detail.status !== 'running') this.patchBot(id, { armedPause: null });
       const plan = v.plan;
       if (plan?.priceWatcher) {
         plan.priceWatcher.onPrice(price, ts);
@@ -482,6 +570,21 @@ export class Engine {
       builders[tf].tick(now);
       readings[tf] = readStochRsi(builders[tf].series, s.stochMode, cfg);
       nextClose[tf] = builders[tf].msUntilClose(now);
+    }
+    // Stoch RSI alerts: closed candles only, once per zone entry.
+    const rule = s.stochAlert;
+    if (rule?.enabled) {
+      const closed: StochAlertReadings = {};
+      for (const tf of rule.timeframes) {
+        const r = readStochRsi(builders[tf].series, 'closed', cfg);
+        closed[tf] = r ? { k: r.k, openTime: r.openTime } : null;
+      }
+      const res = checkStochAlert(rule, closed, this.stochAlertState.get(sym) ?? EMPTY_STOCH_ALERT_STATE);
+      this.stochAlertState.set(sym, res.state);
+      for (const e of res.events) {
+        const msg = describeStochAlert(short(sym), e);
+        this.raise('stoch_rsi', sym, msg.title, msg.body, `${e.zone}|${e.timeframes.join('/')}`);
+      }
     }
     // Feed device-side Stoch RSI resume conditions.
     const st = this.store.get();
@@ -674,6 +777,8 @@ export class Engine {
     this.patchBot(id, {
       detail,
       mark,
+      // No trade feed for this market (e.g. coin-margined): show the mark price.
+      ...(!this.livePrice.has(detail.symbol) && mark ? { price: mark } : {}),
       today,
       pausedAt,
       pauseRecord,
@@ -719,6 +824,14 @@ export class Engine {
       equity: s.equityNow,
       todayPnl: s.equityNow !== null && s.equityDayStart !== null ? s.equityNow - s.equityDayStart : null,
       bots,
+      stochAlert: {
+        ...s.settings.stochAlert,
+        enabled: s.settings.stochAlert.enabled && s.settings.notifications,
+        rsiLength: s.settings.stoch.rsiLength,
+        stochLength: s.settings.stoch.stochLength,
+        kSmoothing: s.settings.stoch.kSmoothing,
+        dSmoothing: s.settings.stoch.dSmoothing,
+      },
     };
     writeWidgetSnapshot(snap).catch(() => undefined);
   }
@@ -730,7 +843,16 @@ export class Engine {
     if (s.order.some((id) => s.bots[id]!.detail.kind === 'spot_grid' && !s.bots[id]!.price)) return;
     for (const id of s.order) {
       const d = s.bots[id]!.detail;
-      if (d.kind === 'futures_grid')
+      if (d.kind === 'futures_grid' && d.coinMargined) {
+        // Amounts are in the coin: value = (margin balance + uPnL) × USDT per coin.
+        // (Pionex's margin balance already holds investment, extra margin and realized profit.)
+        const px = s.bots[id]!.mark ?? s.bots[id]!.price;
+        if (!px) return;
+        const coin =
+          (d.marginBalance ?? d.investment + (d.gridProfit ?? 0) + (d.totalFundingFee ?? 0)) +
+          (d.unrealizedPnl ?? 0);
+        total += coin * px;
+      } else if (d.kind === 'futures_grid')
         total += d.investment + (d.gridProfit ?? 0) + (d.unrealizedPnl ?? 0) + (d.totalFundingFee ?? 0);
       else if (d.kind === 'spot_grid') {
         const p = s.bots[id]!.price;
@@ -768,6 +890,7 @@ export class Engine {
     if (s.toast && Date.now() > s.toast.until) this.store.set({ toast: null });
     if (
       s.mode === 'relay' &&
+      !isNative() &&
       s.settings.autoLockMinutes > 0 &&
       Date.now() - lastInteraction > s.settings.autoLockMinutes * 60_000
     )
@@ -863,7 +986,9 @@ export class Engine {
     if (v.detail.kind !== 'futures_grid')
       return 'Cross-margin and copy bots are view-only in the Pionex API.';
     if (s.caps?.botControl === 'no') return 'Add bot-control permission to enable pause/resume.';
-    if (s.caps?.botControl !== 'yes') return 'Checking key permissions…';
+    if (!s.caps) return 'Checking key permissions…';
+    if (s.caps.botControl !== 'yes')
+      return 'View only: pause and resume need a Pionex key with Bot trading permission. Your current key can only read.';
     if (s.connection !== 'live') return 'Controls are off while price data is stale.';
     if (!v.price || Date.now() - (this.livePrice.get(v.detail.symbol)?.ts ?? 0) > 30_000)
       return 'Waiting for live prices.';
@@ -1003,6 +1128,68 @@ export class Engine {
     plan.combine = plan.price ? d.combine : 'stoch_only';
   }
 
+  /** The lines "pause at next grid line" would use right now. */
+  pauseLinesFor(botId: string) {
+    const v = this.store.get().bots[botId];
+    if (!v || !('grid' in v.detail) || !v.price) return null;
+    return nextLines(v.detail.grid, v.price, 'gauge');
+  }
+
+  /** Pause as soon as price crosses the next buy and/or sell line (watched while the app is open). */
+  armLinePause(
+    botId: string,
+    side: ArmedPause['side'],
+    opts: { keepTakeProfit: boolean; keepStopLoss: boolean },
+  ): boolean {
+    const v = this.store.get().bots[botId];
+    const n = this.pauseLinesFor(botId);
+    if (!v || !n) return false;
+    const armed: ArmedPause = {
+      side,
+      down: side === 'sell' ? null : n.down,
+      up: side === 'buy' ? null : n.up,
+      downLine: side === 'sell' ? null : n.downLine,
+      upLine: side === 'buy' ? null : n.upLine,
+      opts,
+      armedAt: Date.now(),
+    };
+    if (armed.down === null && armed.up === null) return false;
+    this.patchBot(botId, { armedPause: armed });
+    const p = v.pricePrecision;
+    const at = [
+      armed.downLine !== null ? `buy line ${armed.downLine.toFixed(p)}` : null,
+      armed.upLine !== null ? `sell line ${armed.upLine.toFixed(p)}` : null,
+    ]
+      .filter(Boolean)
+      .join(' or ');
+    this.toast(`${short(v.detail.symbol)} pauses at the ${at}. Keep the app open.`, 'warn', undefined, 5_000);
+    this.activity('pause', v.detail.symbol, `Armed: pause at the ${at}`);
+    return true;
+  }
+
+  cancelArmedPause(botId: string): void {
+    this.patchBot(botId, { armedPause: null });
+  }
+
+  /** Resume through a Pionex-side trigger at the grid lines just below and above the price. */
+  async resumeAtNextLine(botId: string): Promise<{ ok: boolean; message: string }> {
+    const v = this.store.get().bots[botId];
+    if (!v || v.detail.kind !== 'futures_grid' || !v.price) return { ok: false, message: 'No live price yet.' };
+    const n = nextLines(v.detail.grid, v.price, 'adjacent');
+    if (n.up === null && n.down === null) return { ok: false, message: 'Price is outside the grid.' };
+    const plan = this.basePlan(
+      botId,
+      v.detail.symbol,
+      v.pausePriceLocal ?? v.price,
+      v.pausedAt ?? Date.now(),
+      'edited',
+    );
+    plan.price = { up: n.up, down: n.down, executor: 'pionex', antiWick: { mode: 'none' } };
+    plan.combine = 'price_only';
+    plan.askFirst = false;
+    return this.setPlan(botId, plan);
+  }
+
   quickDefaults(botId: string) {
     const v = this.store.get().bots[botId]!;
     return quickPauseDefaultFor(v.detail.symbol.replace(/_PERP$/, ''), this.store.get().settings.quickPause);
@@ -1035,7 +1222,7 @@ export class Engine {
         // Fall back to watching on this device so the user's intent isn't lost.
         plan.price = { ...plan.price, executor: 'device' };
       }
-    } else if (v.detail.resumeTriggers.up || v.detail.resumeTriggers.down) {
+    } else if (v.detail.resumeTriggers?.up || v.detail.resumeTriggers?.down) {
       // Moving from a Pionex-side trigger to a device-side plan: clear Pionex's.
       await this.client?.cancelResumeTrigger(botId).catch(() => undefined);
     }
@@ -1177,7 +1364,15 @@ export class Engine {
       return;
     }
     this.pendingStepUp = action;
-    this.open({ kind: 'step_up', reason });
+    if (!isNative()) {
+      this.open({ kind: 'step_up', reason });
+      return;
+    }
+    // Phone app: fingerprint / face / screen lock first; the passphrase sheet only as a fallback.
+    void confirmIdentity(reason).then((r) => {
+      if (r === 'ok') this.completeStepUp(true);
+      else if (this.pendingStepUp === action) this.open({ kind: 'step_up', reason });
+    });
   }
 
   completeStepUp(ok: boolean): void {
@@ -1188,6 +1383,38 @@ export class Engine {
       this.grantStepUp();
       a?.();
     }
+  }
+
+  /** What the app made of the data, next to Pionex's raw replies, for the Settings "Data check". */
+  dataCheck(): string {
+    const s = this.store.get();
+    return dataCheckText({
+      version: 1,
+      equityNow: s.equityNow,
+      equityDayStart: s.equityDayStart,
+      balanceUsdt: s.balanceUsdt,
+      bots: s.order.map((id) => {
+        const v = s.bots[id]!;
+        return {
+          detail: { ...v.detail, id: '(hidden)' },
+          price: v.price,
+          mark: v.mark,
+          today: v.today && { ...v.today, botId: '(hidden)' },
+        };
+      }),
+    });
+  }
+
+  /** Open the key form to replace the API key. Settings stay; the old key is kept until the new one is saved. */
+  changeKey(): void {
+    this.stop();
+    this.store.set({ ...initial, settings: this.store.get().settings, phase: 'onboarding', changingKey: true });
+  }
+
+  /** Back out of changing the key: reconnect with the saved one. */
+  async cancelChangeKey(): Promise<void> {
+    this.store.set({ changingKey: false, phase: 'loading' });
+    await this.boot();
   }
 
   async signOut(): Promise<void> {
@@ -1250,12 +1477,10 @@ export class Engine {
     this.store.set((s) => ({ alerts: [rec, ...s.alerts].slice(0, 1_000) }));
     void (async () => (await db()).put('alerts', rec))();
     this.activity('alert', symbol, title);
-    if (
-      this.store.get().settings.notifications &&
-      'Notification' in window &&
-      Notification.permission === 'granted' &&
-      document.visibilityState !== 'visible'
-    ) {
+    if (!this.store.get().settings.notifications || document.visibilityState === 'visible') return;
+    if (isNative()) {
+      nativeNotify(title, body, `${type}:${symbol ?? ''}`).catch(() => undefined);
+    } else if ('Notification' in window && Notification.permission === 'granted') {
       new Notification(title, { body, tag: `${type}:${symbol ?? ''}` });
     }
   }
@@ -1317,6 +1542,8 @@ async function settle(p: Promise<ControlResult>): Promise<ControlResult> {
 }
 
 export function short(symbol: string): string {
+  const cm = /^USDT?_([A-Z0-9]+)_PERP$/.exec(symbol); // coin-margined, e.g. USDT_XRP_PERP
+  if (cm) return cm[1]!;
   return symbol.replace(/_USDT(_PERP)?$/, '').replace(/_PERP$/, '');
 }
 

@@ -25,13 +25,13 @@ export function smartDefaultCondition(move5mPct: number): StochCondition {
 export function describeCondition(c: StochCondition): string {
   switch (c.kind) {
     case 'k_cross_up_out_of_os':
-      return 'Stoch RSI ▲ out of OS';
+      return `Stoch RSI ▲ out of OS${c.level !== undefined ? ` (${c.level})` : ''}`;
     case 'k_cross_down_out_of_ob':
-      return 'Stoch RSI ▼ out of OB';
+      return `Stoch RSI ▼ out of OB${c.level !== undefined ? ` (${c.level})` : ''}`;
     case 'kd_bull_cross_in_os':
-      return 'Stoch RSI bullish cross in OS';
+      return `Stoch RSI bullish cross in OS${c.level !== undefined ? ` (${c.level})` : ''}`;
     case 'kd_bear_cross_in_ob':
-      return 'Stoch RSI bearish cross in OB';
+      return `Stoch RSI bearish cross in OB${c.level !== undefined ? ` (${c.level})` : ''}`;
     case 'k_level':
       return `Stoch RSI %K ${c.op} ${c.level}`;
   }
@@ -45,14 +45,18 @@ function levelTrue(c: StochCondition, k: number): boolean {
 
 function transition(c: StochCondition, prev: StochObservation, cur: StochObservation, lv: Levels): boolean {
   switch (c.kind) {
-    case 'k_cross_up_out_of_os':
-      return prev.k <= lv.oversold && cur.k > lv.oversold;
-    case 'k_cross_down_out_of_ob':
-      return prev.k >= lv.overbought && cur.k < lv.overbought;
+    case 'k_cross_up_out_of_os': {
+      const os = c.level ?? lv.oversold;
+      return prev.k <= os && cur.k > os;
+    }
+    case 'k_cross_down_out_of_ob': {
+      const ob = c.level ?? lv.overbought;
+      return prev.k >= ob && cur.k < ob;
+    }
     case 'kd_bull_cross_in_os':
-      return prev.k <= prev.d && cur.k > cur.d && Math.min(prev.k, cur.k) <= lv.oversold;
+      return prev.k <= prev.d && cur.k > cur.d && Math.min(prev.k, cur.k) <= (c.level ?? lv.oversold);
     case 'kd_bear_cross_in_ob':
-      return prev.k >= prev.d && cur.k < cur.d && Math.max(prev.k, cur.k) >= lv.overbought;
+      return prev.k >= prev.d && cur.k < cur.d && Math.max(prev.k, cur.k) >= (c.level ?? lv.overbought);
     case 'k_level':
       return false;
   }

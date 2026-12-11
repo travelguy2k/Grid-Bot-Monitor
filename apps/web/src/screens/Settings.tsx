@@ -1,14 +1,19 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { APP_NAME } from '@gridwatch/core';
 import { engine } from '../engine/engine';
 import type { Settings as S } from '../engine/settings';
 import { useStore } from '../engine/store';
 import { exportBackup, importBackup } from '../engine/vault';
 import { wipeAll } from '../platform/db';
+import { appVersion, deviceWord, forgetBackgroundKey, isDesktop, isNative } from '../platform/native';
 import { Button, Card, Label, Segmented, Toggle } from '../ui/primitives';
 import { WidgetMockups } from '../widgets/WidgetMockups';
 
 export function Settings() {
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    void appVersion().then(setVersion);
+  }, []);
   const s = useStore(engine.store, (x) => x.settings);
   const mode = useStore(engine.store, (x) => x.mode);
   const label = useStore(engine.store, (x) => x.profileLabel);
@@ -17,6 +22,8 @@ export function Settings() {
   const [msg, setMsg] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [check, setCheck] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   return (
     <div className="space-y-3" data-testid="settings">
       <Card className="p-4">
@@ -27,18 +34,26 @@ export function Settings() {
             <div className="text-[12px] text-muted">
               {mode === 'mock'
                 ? 'Demo data. Nothing leaves this device.'
-                : 'Requests are signed here and sent to Pionex through your own relay.'}
+                : isNative()
+                  ? `Key saved in this ${deviceWord()}'s secure storage (${isDesktop() ? 'Keychain' : 'Android Keystore'}). Requests are signed here and go straight to Pionex.`
+                  : 'Requests are signed here and sent to Pionex through your own relay.'}
             </div>
           </div>
-          {mode === 'relay' && (
+          {mode === 'relay' && !isNative() && (
             <Button tone="ghost" onClick={() => engine.lock()}>
               Lock
             </Button>
           )}
         </div>
-        <Button className="mt-3 w-full" onClick={() => void engine.signOut()}>
-          {mode === 'mock' ? 'Leave demo' : 'Switch account'}
-        </Button>
+        {mode === 'mock' ? (
+          <Button className="mt-3 w-full" onClick={() => void engine.signOut()}>
+            Leave demo
+          </Button>
+        ) : (
+          <Button className="mt-3 w-full" onClick={() => engine.changeKey()} data-testid="change-key">
+            Change API key
+          </Button>
+        )}
       </Card>
 
       <Card className="p-4">
@@ -55,6 +70,12 @@ export function Settings() {
             ]}
           />
         </div>
+        <Toggle
+          checked={s.showTips}
+          onChange={(showTips) => set({ showTips })}
+          label="Show tips (ⓘ)"
+          hint="Small ⓘ icons next to labels explain what each number or option means."
+        />
         <Toggle
           checked={s.showGaugeCluster}
           onChange={(showGaugeCluster) => set({ showGaugeCluster })}
@@ -87,7 +108,7 @@ export function Settings() {
           checked={s.gaugeStochArc}
           onChange={(gaugeStochArc) => set({ gaugeStochArc })}
           label="Stoch RSI arc inside the gauge"
-          hint="0 at the left end, 100 at the right. Green below 15, red above 85."
+          hint="0 at the left end, 100 at the right. Greener toward 0, redder toward 100."
         />
         <Toggle
           checked={s.gaugeMacdArc}
@@ -106,6 +127,22 @@ export function Settings() {
               { value: '5m', label: '5m' },
               { value: '15m', label: '15m' },
               { value: '1h', label: '1h' },
+            ]}
+          />
+        </div>
+        <div className="mb-3" data-testid="stoch-glow-setting">
+          <div className="mb-1 text-[13px] text-muted">Glow the arc when Stoch RSI is near the ends</div>
+          <Segmented
+            size="sm"
+            value={String(s.stochGlowLevel)}
+            onChange={(v) => set({ stochGlowLevel: Number(v) })}
+            label="Stoch RSI glow level"
+            options={[
+              { value: '0', label: 'Off' },
+              { value: '5', label: '<5 / >95' },
+              { value: '10', label: '<10 / >90' },
+              { value: '15', label: '<15 / >85' },
+              { value: '20', label: '<20 / >80' },
             ]}
           />
         </div>
@@ -211,6 +248,23 @@ export function Settings() {
 
       <Card className="p-4">
         <Label>Stats</Label>
+        <div className="mt-2" data-testid="coin-margin-units">
+          <div className="mb-1 text-[13px] text-muted">Coin-margined bots: show amounts in</div>
+          <Segmented
+            size="sm"
+            value={s.coinMarginUnits}
+            onChange={(coinMarginUnits) => set({ coinMarginUnits })}
+            label="Coin-margined bot amounts"
+            options={[
+              { value: 'coin', label: 'Coin (like Pionex)' },
+              { value: 'usdt', label: 'USDT' },
+            ]}
+          />
+          <p className="mt-1 text-[12px] text-faint">
+            USDT and coin-margined bots are detected one by one, so you can run both. Totals on the Overview
+            are always in USDT.
+          </p>
+        </div>
         <div className="mt-2">
           <Segmented
             size="sm"
@@ -230,7 +284,7 @@ export function Settings() {
         />
       </Card>
 
-      {mode === 'relay' && (
+      {mode === 'relay' && !isNative() && (
         <Card className="p-4">
           <Label>Security</Label>
           <div className="mt-2 mb-2">
@@ -255,6 +309,42 @@ export function Settings() {
               className="num mt-1 h-11 w-full rounded-xl border border-border-strong bg-surface-2 px-3 text-[13px] text-text"
             />
           </label>
+        </Card>
+      )}
+
+      {mode === 'relay' && (
+        <Card className="p-4" data-testid="data-check">
+          <Label>Data check</Label>
+          <p className="mt-1 text-[12px] text-muted">
+            If a number looks wrong, copy this and send it to whoever helps you with GridWatch. It holds what
+            Pionex sent and what the app made of it: amounts and prices, but no key and no account ids. The
+            app never sends it anywhere by itself.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <Button className="flex-1" onClick={() => setCheck(engine.dataCheck())}>
+              {check ? 'Refresh' : 'Show'}
+            </Button>
+            {check && (
+              <Button
+                tone="accent"
+                className="flex-1"
+                onClick={() => {
+                  void navigator.clipboard.writeText(check).then(() => setCopied(true));
+                  setTimeout(() => setCopied(false), 2_000);
+                }}
+              >
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+            )}
+          </div>
+          {check && (
+            <textarea
+              readOnly
+              value={check}
+              aria-label="Data check"
+              className="num mt-2 h-48 w-full rounded-xl border border-border-strong bg-surface-2 p-2 text-[11px]"
+            />
+          )}
         </Card>
       )}
 
@@ -330,6 +420,8 @@ export function Settings() {
               tone="down"
               onClick={async () => {
                 engine.stop();
+                // The phone/Mac app keeps the key in secure storage outside the app's data: remove it too.
+                await forgetBackgroundKey().catch(() => undefined);
                 await wipeAll();
                 location.reload();
               }}
@@ -344,7 +436,8 @@ export function Settings() {
         )}
       </Card>
       <p className="pb-2 text-center text-[11px] text-faint">
-        {APP_NAME} · open source (MIT) · not affiliated with Pionex
+        {APP_NAME}
+        {version ? ` ${version}` : ''} · open source (MIT) · not affiliated with Pionex
       </p>
     </div>
   );

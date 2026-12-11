@@ -19,6 +19,8 @@ public final class GaugeRenderer {
 
     static final int UP = Color.rgb(0x16, 0xc7, 0x84);
     static final int DOWN = Color.rgb(0xea, 0x39, 0x43);
+    static final int UP_VIVID = Color.rgb(0x00, 0xff, 0x8c);
+    static final int DOWN_VIVID = Color.rgb(0xff, 0x1a, 0x3c);
     static final int TEXT = Color.rgb(0xe6, 0xe8, 0xee);
     static final int MUTED = Color.rgb(0x8a, 0x90, 0xa2);
     static final int TRACK = Color.rgb(0x26, 0x2b, 0x36);
@@ -32,6 +34,23 @@ public final class GaugeRenderer {
             return Math.log(price / lower) / Math.log(ratio);
         }
         return (price - lower) / ((upper - lower) / rows);
+    }
+
+    /** Coin-margined grid shown in USDT per coin: lines are even in 1/price (see core grid/levels.ts). */
+    static double invCoordinate(double lower, double upper, int rows, double price) {
+        double hi = 1 / lower;
+        double lo = 1 / upper;
+        return (hi - 1 / price) * rows / (hi - lo);
+    }
+
+    static double invLevel(double lower, double upper, int rows, int i) {
+        double hi = 1 / lower;
+        double lo = 1 / upper;
+        return 1 / (hi - (hi - lo) * i / rows);
+    }
+
+    static double lvl(WidgetSnapshot.Bot b, boolean geo, boolean inv, int i) {
+        return inv ? invLevel(b.lower, b.upper, b.rows, i) : level(b.lower, b.upper, b.rows, geo, i);
     }
 
     static double level(double lower, double upper, int rows, boolean geometric, int i) {
@@ -53,7 +72,9 @@ public final class GaugeRenderer {
     }
 
     static String fmtPrice(double p, int precision) {
-        return String.format(Locale.US, "%." + Math.max(0, Math.min(8, precision)) + "f", p);
+        // 10,000 and up (BTC): whole dollars, same as the app.
+        int d = Math.abs(p) >= 10_000 ? 0 : Math.max(0, Math.min(8, precision));
+        return String.format(Locale.US, "%." + d + "f", p);
     }
 
     static int mix(int a, int b, double t) {
@@ -93,20 +114,23 @@ public final class GaugeRenderer {
             return bmp;
         }
         boolean geo = "geometric".equals(b.gridMode);
-        double coord = coordinate(b.lower, b.upper, b.rows, geo, b.price);
+        boolean inv = "inverse".equals(b.gridMode);
+        double coord = inv ? invCoordinate(b.lower, b.upper, b.rows, b.price) : coordinate(b.lower, b.upper, b.rows, geo, b.price);
         int centreLine = (int) Math.max(1, Math.min(Math.max(1, b.rows - 1), Math.round(coord)));
         int start = centreLine - 1;
         double ratio = Math.max(0, Math.min(1, (coord - start) / 2.0));
-        double buy = level(b.lower, b.upper, b.rows, geo, start);
-        double current = level(b.lower, b.upper, b.rows, geo, centreLine);
-        double sell = level(b.lower, b.upper, b.rows, geo, start + 2);
+        double buy = lvl(b, geo, inv, start);
+        double current = lvl(b, geo, inv, centreLine);
+        double sell = lvl(b, geo, inv, start + 2);
         double lean = ratio * 2 - 1;
         int tint = lean < 0 ? mix(TEXT, UP, -lean) : mix(TEXT, DOWN, lean);
         float angle = (float) (180 + 180 * ratio);
 
-        // Tinted stretch: pointer → nearer line.
-        arc.setColor(tint);
-        arc.setAlpha(150);
+        // Stretch pointer → nearer line: clear at the middle, fading in to vivid green / red at the ends.
+        double t = Math.abs(lean);
+        int band = t <= 0.7 ? (lean < 0 ? UP : DOWN) : mix(lean < 0 ? UP : DOWN, lean < 0 ? UP_VIVID : DOWN_VIVID, (t - 0.7) / 0.3);
+        arc.setColor(band);
+        arc.setAlpha((int) Math.round(230 * Math.min(1, t / 0.7)));
         if (ratio >= 0.5) c.drawArc(oval, angle, 360 - angle, false, arc);
         else c.drawArc(oval, 180, angle - 180, false, arc);
 

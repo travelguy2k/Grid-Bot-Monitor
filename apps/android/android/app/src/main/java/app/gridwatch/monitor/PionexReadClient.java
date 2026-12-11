@@ -31,7 +31,8 @@ public final class PionexReadClient {
         "/api/v1/bot/orders",
         "/api/v1/bot/orders/futuresGrid/order",
         "/api/v1/bot/orders/spotGrid/order",
-        "/api/v1/market/tickers"
+        "/api/v1/market/tickers",
+        "/api/v1/market/klines"
     )));
 
     public static final class PionexException extends IOException {
@@ -55,6 +56,7 @@ public final class PionexReadClient {
         public double upper;
         public int rows;
         public String gridMode;
+        public boolean coinMargined;
     }
 
     private final String key;
@@ -132,6 +134,29 @@ public final class PionexReadClient {
         return num(t.optJSONObject(0).opt("close"));
     }
 
+    /**
+     * Public candles, oldest first: each is {openTime, close}. Pionex returns newest first and caps
+     * limit at 500. The newest candle is still forming; the caller keeps closed ones only.
+     */
+    public List<double[]> klines(String symbol, String interval, int limit) throws IOException {
+        Map<String, String> q = new HashMap<>();
+        q.put("symbol", symbol);
+        q.put("interval", interval);
+        q.put("limit", String.valueOf(Math.min(500, Math.max(1, limit))));
+        JSONArray k = get("/api/v1/market/klines", q, false).optJSONArray("klines");
+        List<double[]> out = new ArrayList<>();
+        if (k == null) return out;
+        for (int i = 0; i < k.length(); i++) {
+            JSONObject o = k.optJSONObject(i);
+            if (o == null) continue;
+            Double t = num(o.opt("time"));
+            Double c = num(o.opt("close"));
+            if (t != null && c != null) out.add(new double[] {t, c});
+        }
+        out.sort((a, b) -> Double.compare(a[0], b[0]));
+        return out;
+    }
+
     /** Running and paused bots (not cancelled), with their grid and profit. */
     public List<BotInfo> bots() throws IOException {
         List<BotInfo> out = new ArrayList<>();
@@ -171,6 +196,16 @@ public final class PionexReadClient {
             b.lower = bottom == null ? 0 : bottom;
             b.rows = row == null ? 0 : row.intValue();
             b.gridMode = "geometric".equals(data.optString("gridType")) ? "geometric" : "arithmetic";
+            if (b.coinMargined) {
+                // Contract prices are XRP per USDT: show USDT per XRP like Pionex's app (see core mappers.ts).
+                double up = b.lower > 0 ? 1 / b.lower : 0;
+                double lo = b.upper > 0 ? 1 / b.upper : 0;
+                b.upper = up;
+                b.lower = lo;
+                if (!"geometric".equals(b.gridMode)) b.gridMode = "inverse";
+                // "row" counts grid lines for these bots: one fewer gap (see core mappers.ts).
+                b.rows = Math.max(1, b.rows - 1);
+            }
         }
         return out;
     }
@@ -188,11 +223,19 @@ public final class PionexReadClient {
         b.id = r.optString("buOrderId");
         b.kind = kind;
         b.symbol = marketSymbol(kind, r.optString("base"), r.optString("quote"));
+        b.coinMargined = !"spot_grid".equals(kind) && coinMargined(r.optString("base"));
         b.status = mapStatus(raw);
         return b;
     }
 
+    /** Coin-margined futures grids come as base "USDT.PERP", quote "XRP". */
+    static boolean coinMargined(String base) {
+        return base.toUpperCase().matches("USDT?(\\.PERP)?");
+    }
+
     static String marketSymbol(String kind, String base, String quote) {
+        // Coin-margined grids use the XRP_USDT_PERP market, the way Pionex's app shows them.
+        if (!"spot_grid".equals(kind) && coinMargined(base)) return quote + "_USDT_PERP";
         boolean perp = base.toUpperCase().endsWith(".PERP");
         String coin = perp ? base.substring(0, base.length() - 5) : base;
         boolean futures = !"spot_grid".equals(kind) || perp;

@@ -6,7 +6,20 @@ import { IndicatorBackdrop } from '../ui/IndicatorBackdrop';
 import { macdGaugeValue, portfolioToday } from '../ui/botStats';
 import { fmtAgo, fmtNum, fmtSigned, fmtTime, fmtUsd, toneClass, toneOf } from '../ui/format';
 import { Button, Card, Label, LiveNum, Pill, Sparkline } from '../ui/primitives';
+import { Tip } from '../ui/Tip';
+import { CardBoundary } from '../ui/CardBoundary';
 import { BotCard, dragTrigger, gaugeTriggers } from './BotCard';
+
+/** A bot card that can't take the rest of the app down with it. */
+function SafeBotCard({ id }: { id: string }) {
+  const symbol = useStore(engine.store, (s) => s.bots[id]?.detail.symbol);
+  const updatedAt = useStore(engine.store, (s) => s.bots[id]?.updatedAt);
+  return (
+    <CardBoundary label={symbol ? short(symbol) : 'Bot'} resetKey={updatedAt}>
+      <BotCard id={id} />
+    </CardBoundary>
+  );
+}
 
 function ConnectionPill() {
   const conn = useStore(engine.store, (s) => s.connection);
@@ -47,7 +60,15 @@ function Hero() {
   return (
     <Card className="p-4">
       <div className="flex items-center justify-between">
-        <Label>Total equity</Label>
+        <div className="flex items-center">
+          <Label>Total equity</Label>
+          <Tip
+            title={'Total equity'}
+            text={
+              "Everything in your Pionex account in USDT: bots, positions and spare balance. The line under it is today's change since the day started."
+            }
+          />
+        </div>
         <ConnectionPill />
       </div>
       <div className="mt-1 flex items-end justify-between gap-3">
@@ -78,30 +99,54 @@ function StatRow() {
   const t = portfolioToday(views, settings);
   const running = views.filter((v) => v.detail.status === 'running').length;
   const paused = views.filter((v) => v.detail.status === 'paused').length;
-  const cells: { k: string; label: string; value: string; tone?: 'up' | 'down' | 'muted'; dim?: boolean }[] =
-    [
-      {
-        k: 'apr_today',
-        label: 'APR today',
-        value: t.apr === null ? '—' : `${fmtNum(t.apr, 0)}%`,
-        dim: t.aprEarly,
-      },
-      { k: 'grids_today', label: 'Grids today', value: t.grids === null ? '—' : String(t.grids) },
-      { k: 'funding_today', label: 'Funding', value: fmtSigned(t.funding, 2), tone: toneOf(t.funding) },
-      { k: 'bots', label: paused ? `${paused} paused` : 'Running', value: `${running}/${views.length}` },
-    ];
+  const cells: {
+    k: string;
+    label: string;
+    value: string;
+    tone?: 'up' | 'down' | 'muted';
+    dim?: boolean;
+    tip?: [string, string];
+  }[] = [
+    {
+      k: 'profit_today',
+      label: 'Grid $ today',
+      value: fmtSigned(t.profit, 2),
+      tone: toneOf(t.profit),
+      tip: [
+        'Grid $ today',
+        'USDT the grids have earned today from completed buy-then-sell (or sell-then-buy) pairs. Funding and open-position gains are not included.',
+      ],
+    },
+    {
+      k: 'apr_today',
+      label: 'APR today',
+      value: t.apr === null ? '—' : `${fmtNum(t.apr, 0)}%`,
+      dim: t.aprEarly,
+      tip: [
+        'APR today',
+        "Today's grid profit scaled up to a yearly rate on the money invested. Faded early in the day, when a few hours of data can swing it a lot.",
+      ],
+    },
+    {
+      k: 'bots',
+      label: paused ? `${paused} paused` : 'Running',
+      value: `${running}/${views.length}`,
+      tip: ['Running', 'How many bots are running out of all your bots. Tap to see the paused ones.'],
+    },
+  ];
   return (
     <div className="@container" data-testid="stat-row">
-      <div className="grid grid-cols-2 gap-2 @min-[320px]:grid-cols-4">
+      <div className="grid grid-cols-3 gap-1.5">
         {cells.map((c) => (
           <button
             key={c.k}
-            className="card min-h-[60px] px-2.5 py-2 text-left"
+            className="card relative min-h-[60px] min-w-0 overflow-hidden px-2 py-2 text-left"
             onClick={() => engine.open({ kind: 'stat', botId: null, stat: c.k })}
           >
             <div className="label leading-tight">{c.label}</div>
+            {c.tip && <Tip title={c.tip[0]} text={c.tip[1]} className="absolute right-0.5 bottom-1.5" />}
             <div
-              className={`num mt-0.5 truncate text-[15px] font-semibold ${c.tone ? toneClass[c.tone] : ''} ${c.dim ? 'opacity-50' : ''}`}
+              className={`num mt-0.5 truncate pr-4 text-[15px] font-semibold ${c.tone ? toneClass[c.tone] : ''} ${c.dim ? 'opacity-50' : ''}`}
             >
               {c.value}
             </div>
@@ -122,7 +167,7 @@ function GaugeCluster() {
     .filter((v) => v && 'grid' in v.detail && v.detail.status !== 'canceled');
   if (!settings.showGaugeCluster || grids.length < 2) return null; // one bot: its card already shows the gauge
   return (
-    <section aria-label="Grid gauges">
+    <section aria-label="Grid gauges" className="lg:hidden">
       <div
         className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1"
         style={{ scrollbarWidth: 'none' }}
@@ -138,7 +183,7 @@ function GaugeCluster() {
               <div className="relative flex items-center justify-between px-1">
                 <span className="text-[14px] font-semibold">{short(d.symbol)}</span>
                 <span className="text-[11px] text-muted">
-                  {d.grid.rows} grids · {d.grid.mode}
+                  {d.grid.rows} grids · {d.grid.mode === 'inverse' ? 'coin-M' : d.grid.mode}
                 </span>
               </div>
               <div className="relative -mx-3 -mb-3 px-3 pt-1 pb-3">
@@ -236,17 +281,24 @@ export function Overview() {
   );
   return (
     <div className="space-y-3" data-testid="overview">
-      <Hero />
-      <StatRow />
+      {/* Wide screens: equity and the stats sit side by side. */}
+      <div className="space-y-3 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] lg:items-stretch lg:gap-3 lg:space-y-0">
+        <Hero />
+        <StatRow />
+      </div>
       {error && (
         <div className="rounded-xl border border-down/30 bg-down/10 px-3 py-2 text-[13px] text-down">
           {error}
         </div>
       )}
       <GaugeCluster />
-      <div className="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0">
+      {/* Bot cards: 1 column on phones, 2 on tablets, then as many ~400px columns as fit (4 on 1080p). */}
+      <div
+        className="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0 lg:grid-cols-[repeat(auto-fill,minmax(400px,1fr))]"
+        data-testid="bot-grid"
+      >
         {order.map((id) => (
-          <BotCard key={id} id={id} />
+          <SafeBotCard key={id} id={id} />
         ))}
       </div>
       {order.length === 0 && <Card className="p-6 text-center text-muted">No bots found for this key.</Card>}

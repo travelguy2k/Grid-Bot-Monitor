@@ -14,6 +14,9 @@
   --accent: #4c8dff;
   --up: #16c784;
   --down: #ea3943;
+  /* Peak colours: gauges shade into these near overbought / oversold extremes. */
+  --up-vivid: #00ff8c;
+  --down-vivid: #ff1a3c;
   --warn: #f5a524;
   --highlight: rgba(255, 255, 255, 0.05);
   --hatch: rgba(245, 165, 36, 0.12);
@@ -32,6 +35,8 @@
   --accent: #2563eb;
   --up: #067a4f;
   --down: #c42530;
+  --up-vivid: #00b050;
+  --down-vivid: #ff0022;
   --warn: #a35f00;
   --highlight: rgba(255, 255, 255, 0.9);
   --hatch: rgba(163, 95, 0, 0.1);
@@ -141,6 +146,19 @@ body {
 
 .marker-pulse {
   animation: pulse 900ms ease-in-out infinite;
+}
+
+.stoch-glow {
+  animation: stoch-glow 1200ms ease-in-out infinite;
+}
+@keyframes stoch-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 1px var(--glow));
+  }
+  50% {
+    filter: drop-shadow(0 0 5px var(--glow)) drop-shadow(0 0 2px var(--glow));
+  }
 }
 
 .no-scrollbar::-webkit-scrollbar {

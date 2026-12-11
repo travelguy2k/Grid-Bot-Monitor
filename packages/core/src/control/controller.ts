@@ -107,7 +107,7 @@ export class PauseController {
               price,
               check.reason ?? 'Pionex says this bot cannot be resumed right now.',
             );
-          await this.d.client.resume(bot.id, opts);
+          await this.d.client.resume(bot.id, toContractTriggers(bot, opts));
           if (conditional) {
             this.log(bot, action, price, 'ok', {
               triggerUp: opts.triggerUp ?? null,
@@ -194,6 +194,20 @@ export class PauseController {
       ...(raw !== undefined ? { pionexResponse: raw } : {}),
     });
   }
+}
+
+/**
+ * GridWatch shows coin-margined grids the right way up (USDT per coin), but Pionex's contract is
+ * priced in coin per USDT. A shown "resume above P" is the contract falling below 1/P, so the
+ * two sides swap and each price is inverted before it goes to Pionex.
+ */
+export function toContractTriggers<T extends { triggerUp?: number | null; triggerDown?: number | null }>(
+  bot: Pick<FuturesGridDetail, 'coinMargined'>,
+  opts: T,
+): T {
+  if (!bot.coinMargined) return opts;
+  const inv = (x: number | null | undefined): number | null => (x && x > 0 ? 1 / x : null);
+  return { ...opts, triggerUp: inv(opts.triggerDown), triggerDown: inv(opts.triggerUp) };
 }
 
 function errorText(e: unknown): string {
