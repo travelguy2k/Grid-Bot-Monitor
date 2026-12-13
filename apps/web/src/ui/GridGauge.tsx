@@ -10,7 +10,7 @@ import {
   type GridParams,
   type StochRsiReading,
 } from '@gridwatch/core';
-import { fmt4, fmtPrice } from './format';
+import { fmtPrice } from './format';
 
 export interface GaugeTrigger {
   side: 'up' | 'down';
@@ -572,7 +572,6 @@ export function GridGauge(p: GridGaugeProps) {
   const toDown = price - downLevel;
   const nextSide: 'sell' | 'buy' = toUp <= toDown ? 'sell' : 'buy';
   const signedDist = nextSide === 'sell' ? toUp : toDown;
-  const nextDist = Math.max(0, signedDist);
   // Within the odometer's touch-and-bounce margin price can sit just past an end.
   const atLine = signedDist <= 0;
   const showNext = p.center === 'next' && !m.pinned && p.price !== null;
@@ -893,7 +892,7 @@ export function GridGauge(p: GridGaugeProps) {
                 : showNext && (atLine || fill)
                   ? `filled ${fmtPrice(levelAt(p.grid, m.windowStart + 1), p.precision)}`
                   : showNext
-                    ? `${nextSide === 'sell' ? '↑' : '↓'} $${fmt4(nextDist)} to ${nextSide}`
+                    ? ''
                     : full
                       ? `${m.blockLabel.replace(/^Grid /, '').replace(' / ', '/')} · ${m.pctInBlock}%`
                       : m.blockLabel.replace(/^Grid /, '').replace(' / ', '/')}

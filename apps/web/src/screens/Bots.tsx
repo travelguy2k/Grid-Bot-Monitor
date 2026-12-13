@@ -43,7 +43,7 @@ export function Bots() {
               ? 'Pause, Quick pause, Resume and resume triggers are on for futures grids.'
               : caps.botControl === 'no'
                 ? 'View only: this key can read but not pause or resume. Add Bot trading in Pionex, or use Settings → Change API key.'
-                : "Bot trading couldn't be confirmed yet; it is checked again every 2 minutes."}
+                : "Bot trading couldn't be confirmed yet (checked again every 2 minutes). Pause and resume stay on: each one asks Pionex for a dry-run first and stops if the key isn't allowed."}
           </p>
           <Button tone="ghost" className="mt-2 w-full" onClick={() => void engine.refreshCaps()}>
             Check permissions again

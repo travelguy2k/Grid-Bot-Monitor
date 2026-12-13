@@ -53,12 +53,15 @@ async function probe(fn: () => Promise<unknown>, notes: string[], label: string)
   } catch (e) {
     if (e instanceof PionexError) {
       if (e.isPermissionDenied) return 'no';
-      // A business refusal (e.g. ORDER_NOT_PAUSED) means the permission check passed.
-      if (/^ORDER_NOT_|^FORBIDDEN_/.test(e.code)) return 'yes';
       if (e.isAuthError || e.isIpNotWhitelisted) {
         notes.push(`${label}: ${e.message}`);
         return 'no';
       }
+      // Any other answer from Pionex itself (e.g. ORDER_NOT_PAUSED, or a refusal about this bot's
+      // state) means the key got past the permission check. Only outages leave it unknown.
+      const outage =
+        e.isRateLimited || e.httpStatus >= 500 || ['BOT_INTERNAL_ERROR', 'INVALID_TIMESTAMP', 'BAD_RESPONSE'].includes(e.code);
+      if (!outage) return 'yes';
       notes.push(`${label}: ${e.message}`);
     } else {
       notes.push(`${label}: ${(e as Error).message}`);

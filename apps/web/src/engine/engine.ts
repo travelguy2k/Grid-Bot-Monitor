@@ -629,7 +629,8 @@ export class Engine {
     const client = this.client;
     try {
       const s = this.store.get();
-      const canControl = s.caps?.botControl === 'yes';
+      // 'unknown' still allows controls: every pause/resume runs Pionex's dry-run check first.
+      const canControl = s.caps?.botControl !== 'no';
       const marks = new Map<string, { mark: number | null; rate: number | null; next: number | null }>();
       for (const sym of this.symbols()) {
         if (!sym.endsWith('_PERP')) continue;
@@ -947,7 +948,7 @@ export class Engine {
     if (!v?.plan || !this.controller || v.detail.kind !== 'futures_grid') return;
     v.plan.status = 'fired';
     // Re-check: still paused and still allowed to control.
-    if (v.detail.status !== 'paused' || this.store.get().caps?.botControl !== 'yes') {
+    if (v.detail.status !== 'paused' || this.store.get().caps?.botControl === 'no') {
       v.plan.status = 'failed';
       v.plan.note = 'The bot is no longer paused, or this key lost control permission.';
       this.patchBot(id, { plan: { ...v.plan } });
@@ -995,8 +996,6 @@ export class Engine {
     if (!s.caps) return 'Checking key permissions…';
     if (s.caps.botControl === 'no')
       return 'View only: pause and resume need a Pionex key with Bot trading permission. Your current key can only read.';
-    if (s.caps.botControl !== 'yes')
-      return "Couldn't confirm the key's Bot trading permission yet. It is checked again shortly.";
     if (s.connection !== 'live') return 'Controls are off while price data is stale.';
     if (!v.price || Date.now() - (this.livePrice.get(v.detail.symbol)?.ts ?? 0) > 30_000)
       return 'Waiting for live prices.';
