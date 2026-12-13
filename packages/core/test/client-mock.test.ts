@@ -77,6 +77,21 @@ describe('capability detection', () => {
     expect(mock.requests.some((r) => r.url.includes('/pause?') || r.url.includes('/resume?'))).toBe(false);
   });
 
+  it('only paused grids: bot control is checked with a pauseCheck dry-run', async () => {
+    const { client, clock, mock } = setup();
+    for (const id of [MOCK_BOT_IDS.xrp, MOCK_BOT_IDS.btc]) {
+      await client.pause(id);
+      mock.advance(10_000);
+      expect(mock.botState(id)!.status).toBe('paused');
+    }
+    const before = mock.requests.length;
+    const { caps } = await detectCapabilities(client, clock);
+    expect(caps.botControl).toBe('yes');
+    const later = mock.requests.slice(before);
+    expect(later.some((r) => r.url.includes('/pause?') || r.url.includes('/resume?'))).toBe(false);
+    expect(later.some((r) => r.url.includes('/pauseCheck'))).toBe(true);
+  });
+
   it('read-only key: bot control no', async () => {
     const { client, clock } = setup({ readOnly: true });
     const { caps } = await detectCapabilities(client, clock);

@@ -346,12 +346,18 @@ export class Engine {
       this.timers.push(window.setInterval(() => this.tick(), 1_000));
       this.timers.push(window.setInterval(() => void this.persistMinute(), 60_000));
       this.timers.push(window.setInterval(() => void this.refreshCaps(), 6 * 3_600_000));
+      // Not known yet (e.g. a network hiccup): check again soon rather than in 6 hours.
+      this.timers.push(
+        window.setInterval(() => {
+          if (this.store.get().caps?.botControl === 'unknown') void this.refreshCaps();
+        }, 120_000),
+      );
     } catch (e) {
       this.store.set({ connection: 'offline', error: (e as Error).message });
     }
   }
 
-  private async refreshCaps(): Promise<void> {
+  async refreshCaps(): Promise<void> {
     if (!this.client) return;
     try {
       const { caps } = await detectCapabilities(this.client, this.clock);
@@ -985,10 +991,11 @@ export class Engine {
     if (v.detail.kind === 'spot_grid') return 'Pionex has no API pause for Spot Grid bots.';
     if (v.detail.kind !== 'futures_grid')
       return 'Cross-margin and copy bots are view-only in the Pionex API.';
-    if (s.caps?.botControl === 'no') return 'Add bot-control permission to enable pause/resume.';
     if (!s.caps) return 'Checking key permissions…';
-    if (s.caps.botControl !== 'yes')
+    if (s.caps.botControl === 'no')
       return 'View only: pause and resume need a Pionex key with Bot trading permission. Your current key can only read.';
+    if (s.caps.botControl !== 'yes')
+      return "Couldn't confirm the key's Bot trading permission yet. It is checked again shortly.";
     if (s.connection !== 'live') return 'Controls are off while price data is stale.';
     if (!v.price || Date.now() - (this.livePrice.get(v.detail.symbol)?.ts ?? 0) > 30_000)
       return 'Waiting for live prices.';
@@ -1024,6 +1031,7 @@ export class Engine {
       return false;
     }
     navigator.vibrate?.(40);
+    this.controlWorked();
     const ref = r.confirmedPrice ?? v.price ?? 0;
     this.patchBot(botId, {
       pending: null,
@@ -1304,6 +1312,12 @@ export class Engine {
     this.patchBot(botId, { plan: null });
   }
 
+  /** A pause or resume Pionex accepted proves the key has Bot trading. */
+  private controlWorked(): void {
+    const caps = this.store.get().caps;
+    if (caps && caps.botControl !== 'yes') this.store.set({ caps: { ...caps, botControl: 'yes' } });
+  }
+
   async resumeNow(botId: string): Promise<boolean> {
     const v = this.store.get().bots[botId];
     if (!v || v.detail.kind !== 'futures_grid' || !this.controller) return false;
@@ -1316,6 +1330,7 @@ export class Engine {
     });
     if (r.ok) {
       navigator.vibrate?.(40);
+      this.controlWorked();
       this.toast(`Resumed ${short(v.detail.symbol)}`, 'up');
       this.activity('resume', v.detail.symbol, 'Resumed');
       await this.clearPlan(botId);

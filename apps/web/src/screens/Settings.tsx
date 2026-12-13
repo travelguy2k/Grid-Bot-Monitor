@@ -17,6 +17,7 @@ export function Settings() {
   const s = useStore(engine.store, (x) => x.settings);
   const mode = useStore(engine.store, (x) => x.mode);
   const label = useStore(engine.store, (x) => x.profileLabel);
+  const caps = useStore(engine.store, (x) => x.caps);
   const set = (p: Partial<S>) => void engine.updateSettings(p);
   const [pass, setPass] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
@@ -38,6 +39,17 @@ export function Settings() {
                   ? `Key saved in this ${deviceWord()}'s secure storage (${isDesktop() ? 'Keychain' : 'Android Keystore'}). Requests are signed here and go straight to Pionex.`
                   : 'Requests are signed here and sent to Pionex through your own relay.'}
             </div>
+            {mode === 'relay' && caps && (
+              <div className="mt-1 text-[12px]" data-testid="key-permission">
+                {caps.botControl === 'yes' ? (
+                  <span className="text-up">Bot trading allowed: pause and resume are on.</span>
+                ) : caps.botControl === 'no' ? (
+                  <span className="text-warn">Read only: pause and resume are off.</span>
+                ) : (
+                  <span className="text-muted">Checking Bot trading permission…</span>
+                )}
+              </div>
+            )}
           </div>
           {mode === 'relay' && !isNative() && (
             <Button tone="ghost" onClick={() => engine.lock()}>

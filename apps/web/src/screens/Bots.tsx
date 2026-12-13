@@ -2,7 +2,7 @@ import { engine, short } from '../engine/engine';
 import { useStore } from '../engine/store';
 import { botToday, fmtBotAmount, kindLabel, statusTone } from '../ui/botStats';
 import { fmtPrice, fmtSigned, toneClass, toneOf } from '../ui/format';
-import { Card, Label, Pill, Sparkline } from '../ui/primitives';
+import { Button, Card, Label, Pill, Sparkline } from '../ui/primitives';
 
 export function Bots() {
   const order = useStore(engine.store, (s) => s.order);
@@ -27,7 +27,7 @@ export function Bots() {
               [
                 ['Read', caps.read],
                 ['Bot read', caps.botRead],
-                ['Bot control', caps.botControl],
+                ['Bot trading', caps.botControl],
               ] as const
             ).map(([l, t]) => (
               <div key={l} className="rounded-xl bg-surface-2 px-2.5 py-2">
@@ -38,6 +38,16 @@ export function Bots() {
               </div>
             ))}
           </div>
+          <p className="mt-2 text-[12px] text-muted" data-testid="caps-effect">
+            {caps.botControl === 'yes'
+              ? 'Pause, Quick pause, Resume and resume triggers are on for futures grids.'
+              : caps.botControl === 'no'
+                ? 'View only: this key can read but not pause or resume. Add Bot trading in Pionex, or use Settings → Change API key.'
+                : "Bot trading couldn't be confirmed yet; it is checked again every 2 minutes."}
+          </p>
+          <Button tone="ghost" className="mt-2 w-full" onClick={() => void engine.refreshCaps()}>
+            Check permissions again
+          </Button>
           <p className="mt-2 text-[12px] text-muted">
             Withdraw permission can&apos;t be detected through the API. Make sure it is off on this key.
           </p>

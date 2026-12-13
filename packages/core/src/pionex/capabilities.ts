@@ -6,8 +6,9 @@ import { PionexError } from './errors.js';
  * Works out what a key can do without changing anything.
  * - Read: GET account/balances
  * - Bot read: GET bot/orders
- * - Bot control: POST resumeCheck (a dry-run) on a RUNNING futures grid. With "Bot trading"
- *   Pionex answers checkResult:false / ORDER_NOT_PAUSED; without it, PERMISSION_DENIED.
+ * - Bot control: a dry-run on a futures grid: resumeCheck on a RUNNING one (with "Bot trading"
+ *   Pionex answers checkResult:false / ORDER_NOT_PAUSED), or pauseCheck on a PAUSED one when none
+ *   is running. Without the permission either answers PERMISSION_DENIED.
  *   We never call pause or resume to find out.
  * - Withdraw: no API reveals it, so the user is asked to confirm.
  */
@@ -27,15 +28,16 @@ export async function detectCapabilities(
   );
 
   let botControl: Tri = 'unknown';
-  const target = bots.find((b) => b.kind === 'futures_grid' && b.status === 'running');
+  const running = bots.find((b) => b.kind === 'futures_grid' && b.status === 'running');
+  const paused = bots.find((b) => b.kind === 'futures_grid' && b.status === 'paused');
   if (botRead !== 'yes') {
     notes.push('Bot control could not be checked without bot reading.');
-  } else if (!target) {
-    notes.push(
-      'Bot control is checked against a running futures grid. None is running, so it is unknown for now.',
-    );
+  } else if (running) {
+    botControl = await probe(() => client.resumeCheck(running.id), notes, 'Bot trading');
+  } else if (paused) {
+    botControl = await probe(() => client.pauseCheck(paused.id), notes, 'Bot trading');
   } else {
-    botControl = await probe(() => client.resumeCheck(target.id), notes, 'Bot trading');
+    notes.push('Bot control is checked against a futures grid. You have none, so it is unknown for now.');
   }
 
   return {
