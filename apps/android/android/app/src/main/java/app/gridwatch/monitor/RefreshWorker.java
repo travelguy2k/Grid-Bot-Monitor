@@ -115,6 +115,12 @@ public class RefreshWorker extends Worker {
             if (!prices.containsKey(info.symbol)) prices.put(info.symbol, client.lastPrice(info.symbol));
             Double p = prices.get(info.symbol);
             if (p != null) b.price = p;
+            // Paused while the app was closed: start the widget's counter at the nearest line.
+            if (!"paused".equals(b.status)) b.pauseLine = null;
+            else if (b.pauseLine == null && b.price != null && b.rows > 0 && b.lower != null && b.upper != null) {
+                double c = GaugeRenderer.coord(b, b.price);
+                b.pauseLine = (double) Math.max(0, Math.min(b.rows, Math.round(c)));
+            }
             snap.bots.add(b);
         }
         if (rebase) snap.baseDate = today;

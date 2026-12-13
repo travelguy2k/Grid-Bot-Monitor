@@ -38,6 +38,8 @@ public final class WidgetSnapshot {
         public Double upper;
         public int rows;
         public String gridMode;
+        /** Grid line the bot was paused at (the app's pause counter); null when not paused. */
+        public Double pauseLine;
     }
 
     public long ts;
@@ -89,6 +91,7 @@ public final class WidgetSnapshot {
                     x.completedGrids = optD(b, "completedGrids");
                     x.dayStartGrids = optD(b, "dayStartGrids");
                     x.gridsToday = optD(b, "gridsToday");
+                    x.pauseLine = optD(b, "pauseLine");
                     JSONObject g = b.optJSONObject("grid");
                     if (g != null) {
                         x.lower = optD(g, "lower");
@@ -130,6 +133,7 @@ public final class WidgetSnapshot {
                 o.put("completedGrids", b.completedGrids == null ? JSONObject.NULL : b.completedGrids);
                 o.put("dayStartGrids", b.dayStartGrids == null ? JSONObject.NULL : b.dayStartGrids);
                 o.put("gridsToday", b.gridsToday == null ? JSONObject.NULL : b.gridsToday);
+                o.put("pauseLine", b.pauseLine == null ? JSONObject.NULL : b.pauseLine);
                 if (b.lower != null && b.upper != null && b.rows > 0) {
                     JSONObject g = new JSONObject();
                     g.put("lower", b.lower);

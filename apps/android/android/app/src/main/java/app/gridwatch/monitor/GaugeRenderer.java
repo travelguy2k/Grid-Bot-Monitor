@@ -49,6 +49,13 @@ public final class GaugeRenderer {
         return 1 / (hi - (hi - lo) * i / rows);
     }
 
+    /** Grid coordinate of a price for this bot (0 = lower, rows = upper). */
+    static double coord(WidgetSnapshot.Bot b, double price) {
+        boolean inv = "inverse".equals(b.gridMode);
+        boolean geo = "geometric".equals(b.gridMode);
+        return inv ? invCoordinate(b.lower, b.upper, b.rows, price) : coordinate(b.lower, b.upper, b.rows, geo, price);
+    }
+
     static double lvl(WidgetSnapshot.Bot b, boolean geo, boolean inv, int i) {
         return inv ? invLevel(b.lower, b.upper, b.rows, i) : level(b.lower, b.upper, b.rows, geo, i);
     }

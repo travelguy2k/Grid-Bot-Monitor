@@ -97,11 +97,53 @@ public class GridWatchWidget extends AppWidgetProvider {
         if (gaugeBot != null) {
             v.setImageViewBitmap(R.id.gauge, GaugeRenderer.draw(gaugeBot, (int) (170 * density), density, stale));
         }
+        // Paused: the right side shows grid lines crossed since the pause, like the app's counter.
+        WidgetSnapshot.Bot pausedBot = null;
+        for (WidgetSnapshot.Bot b : s.bots) {
+            if ("paused".equals(b.status) && b.pauseLine != null && b.price != null && b.rows > 0) {
+                pausedBot = b;
+                break;
+            }
+        }
+        if (hasPausedBox()) {
+            if (pausedBot != null) bindPaused(v, pausedBot);
+            v.setViewVisibility(R.id.paused_box, pausedBot != null ? android.view.View.VISIBLE : android.view.View.GONE);
+            v.setViewVisibility(R.id.bot_list, pausedBot != null ? android.view.View.GONE : android.view.View.VISIBLE);
+        }
         int[] rows = {R.id.bot1, R.id.bot2, R.id.bot3};
         for (int i = 0; i < rows.length; i++) {
             if (i < s.bots.size()) v.setTextViewText(rows[i], botLine(s.bots.get(i)));
             else v.setTextViewText(rows[i], i == 0 && s.bots.isEmpty() ? "No bots yet. Open GridWatch." : "");
         }
+    }
+
+    /** Only the 4×2 layout has the paused box. */
+    protected boolean hasPausedBox() {
+        return true;
+    }
+
+    static void bindPaused(RemoteViews v, WidgetSnapshot.Bot b) {
+        double c = GaugeRenderer.coord(b, b.price);
+        int ref = (int) Math.round(b.pauseLine);
+        int up = Math.max(0, (int) Math.floor(c - ref + 1e-9));
+        int down = Math.max(0, (int) Math.floor(ref - c + 1e-9));
+        int sells = Math.min(up, b.rows - ref);
+        int buys = Math.min(down, ref);
+        String name = b.shortName == null ? b.symbol : b.shortName;
+        v.setTextViewText(R.id.paused_title, name + " PAUSED");
+        int n = sells > 0 ? sells : buys;
+        v.setTextViewText(R.id.paused_count, sells > 0 ? "↑" + n : buys > 0 ? "↓" + n : "0");
+        v.setTextColor(R.id.paused_count, sells > 0 ? GaugeRenderer.DOWN : buys > 0 ? GaugeRenderer.UP : GaugeRenderer.TEXT);
+        String hint;
+        if (sells > 0) {
+            long grids = (long) sells * (sells + 1) / 2;
+            hint = "Resume now ≈ " + grids + " grid" + (grids == 1 ? "" : "s") + " (vs " + sells + " running)";
+        } else if (buys > 0) {
+            hint = buys + " buy" + (buys == 1 ? "" : "s") + " waiting at about " + GaugeRenderer.fmtPrice(b.price, b.precision);
+        } else {
+            hint = "Within one grid of the pause";
+        }
+        v.setTextViewText(R.id.paused_hint, hint);
     }
 
     static CharSequence botLine(WidgetSnapshot.Bot b) {

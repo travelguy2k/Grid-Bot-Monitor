@@ -822,6 +822,7 @@ export class Engine {
           dayStartGrids: row ? row.gridsStart : null,
           gridsToday: row ? row.gridsNow - row.gridsStart : null,
           grid: 'grid' in d ? { ...d.grid } : null,
+          pauseLine: d.status === 'paused' ? (v.pauseRecord?.ref?.line ?? null) : null,
         };
       });
     const snap: WidgetSnapshot = {

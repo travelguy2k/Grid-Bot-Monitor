@@ -85,7 +85,10 @@ test('tapping a Stoch chip switches the gauge arc timeframe', async ({ page }) =
   const chip = page.getByTestId('stoch-chip-15m').first();
   await chip.click();
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('stoch-arc').first()).toHaveAttribute('aria-label', /15m/);
+  // Default: three arcs (5m, 15m, 1h), each with a direction marker.
+  const arcs = page.getByTestId('stoch-arcs').first();
+  for (const tf of ['5m', '15m', '1h']) await expect(arcs.getByTestId(`stoch-arc-${tf}`)).toBeVisible();
+  await page.screenshot({ path: `${OUT}/gauge-three-arcs-390.png` });
 });
 
 test('widget previews', async ({ page }) => {

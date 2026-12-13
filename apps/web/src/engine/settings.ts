@@ -40,6 +40,8 @@ export interface Settings {
   /** Stoch RSI %K as a second arc inside the grid gauge: 0 at the left end, 100 at the right. */
   gaugeStochArc: boolean;
   gaugeStochArcTf: '5m' | '15m' | '1h';
+  /** 'three': one arc per timeframe with a direction triangle; 'one': the chosen timeframe with %D. */
+  gaugeStochArcs: 'three' | 'one';
   /** Glow the Stoch RSI arc when %K is below this or above 100 minus this. 0 = off. */
   stochGlowLevel: number;
   /** MACD histogram as an inner arc, centred at the top: right/green when positive, left/red when negative. */
@@ -83,6 +85,7 @@ export const DEFAULT_SETTINGS: Settings = {
   indicatorBackdrop: { stoch: false, macd: false, bollinger: false, timeframe: '5m' },
   gaugeStochArc: true,
   gaugeStochArcTf: '5m',
+  gaugeStochArcs: 'three',
   stochGlowLevel: 10,
   gaugeMacdArc: true,
   gaugeStochRings: true,

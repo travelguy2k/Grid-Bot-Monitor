@@ -36,6 +36,8 @@ export interface GridGaugeProps {
   showStoch?: boolean;
   /** Timeframe whose Stoch RSI %K is drawn as an inner arc (0 left … 100 right); null hides it. */
   stochArcTf?: '5m' | '15m' | '1h' | null;
+  /** Draw all three timeframes as arcs (5m outer, 15m, 1h inner), each with a direction triangle. */
+  stochArcsAll?: boolean;
   /** MACD histogram scaled to −1…1 for the innermost arc; undefined hides it, null shows a warming-up track. */
   macdValue?: number | null;
   size?: 'full' | 'compact';
@@ -271,7 +273,108 @@ export function GridGauge(p: GridGaugeProps) {
   // Grey at 50, greener toward 0 and redder toward 100; below 10 or above 90 it pulses with a glow.
   const arcReading = p.stochArcTf ? p.stoch?.[p.stochArcTf] : null;
   let stochArc: React.ReactNode = null;
-  if (p.stochArcTf) {
+  const three = !!p.stochArcsAll && !!p.stochArcTf;
+  if (three) {
+    const tfs = ['5m', '15m', '1h'] as const;
+    const gap = full ? 8 : 5;
+    const r0 = R - (full ? 34 : 21);
+    const sw = full ? 3 : 2;
+    const tri = full ? 6 : 4.5;
+    stochArc = (
+      <g data-testid="stoch-arcs">
+        {tfs.map((tf, i) => {
+          const r = r0 - i * gap;
+          const reading = p.stoch?.[tf] ?? null;
+          const k = reading ? Math.max(0, Math.min(100, reading.k)) : null;
+          const color = stochArcColor(k);
+          const glow = stochExtreme(k, glowLevel);
+          const a = k === null ? null : START + (SWEEP * k) / 100;
+          const dir = reading?.kDirection === 'up' ? 1 : reading?.kDirection === 'down' ? -1 : 0;
+          // Triangle along the arc: its point leads in the direction %K is moving (right = rising).
+          let marker: React.ReactNode = null;
+          if (a !== null) {
+            if (dir === 0) {
+              const [x, y] = polar(cx, cy, r, a);
+              marker = <circle cx={x} cy={y} r={tri * 0.55} fill={color} stroke="var(--surface)" strokeWidth="1" />;
+            } else {
+              const da = ((tri / r) * 180) / Math.PI;
+              const tip = polar(cx, cy, r, a + dir * da * 1.3);
+              const b1 = polar(cx, cy, r - tri * 0.75, a - dir * da * 0.7);
+              const b2 = polar(cx, cy, r + tri * 0.75, a - dir * da * 0.7);
+              marker = (
+                <path
+                  data-testid={`stoch-tri-${tf}`}
+                  data-dir={dir > 0 ? 'up' : 'down'}
+                  d={`M${tip[0].toFixed(2)} ${tip[1].toFixed(2)} L${b1[0].toFixed(2)} ${b1[1].toFixed(2)} L${b2[0].toFixed(2)} ${b2[1].toFixed(2)} Z`}
+                  fill={color}
+                  stroke="var(--surface)"
+                  strokeWidth="1"
+                  strokeLinejoin="round"
+                  className={glow ? 'stoch-glow' : undefined}
+                  style={glow ? ({ '--glow': color } as React.CSSProperties) : undefined}
+                />
+              );
+            }
+          }
+          return (
+            <g
+              key={tf}
+              data-testid={`stoch-arc-${tf}`}
+              aria-label={`Stoch RSI ${tf} ${k === null ? 'warming up' : `${k.toFixed(0)}, ${reading!.kDirection === 'up' ? 'rising' : reading!.kDirection === 'down' ? 'falling' : 'flat'}`}`}
+            >
+              <path
+                d={arc(cx, cy, r, START, START + SWEEP)}
+                fill="none"
+                stroke="var(--border-strong)"
+                strokeWidth={sw}
+                strokeLinecap="round"
+              />
+              {a !== null && a > START + 0.5 && (
+                <path
+                  d={arc(cx, cy, r, START, a)}
+                  fill="none"
+                  stroke={color}
+                  strokeOpacity="0.85"
+                  strokeWidth={sw}
+                  strokeLinecap="round"
+                  className={glow ? 'stoch-glow' : undefined}
+                  style={glow ? ({ '--glow': color } as React.CSSProperties) : undefined}
+                />
+              )}
+              {marker}
+            </g>
+          );
+        })}
+        <g
+          role={tipsOn ? 'button' : undefined}
+          aria-label={tipsOn ? 'What are the Stoch RSI arcs?' : undefined}
+          style={{ cursor: tipsOn ? 'help' : undefined }}
+          onClick={(e) => {
+            if (!tipsOn) return;
+            e.stopPropagation();
+            showTip(
+              'Stoch RSI arcs',
+              'Three arcs, outer to inner: Stoch RSI %K on 5m (outer), 15m and 1h (inner), 0 at the left end to 100 at the right. The triangle sits at %K and points the way it is moving: right when rising, left when falling (a dot when flat). Greener toward 0 (oversold), redder toward 100 (overbought), glowing near the ends.',
+            );
+          }}
+        >
+          {tipsOn && (
+            <rect x={cx + r0 - 2 * gap - 6} y={cy + 1} width={2 * gap + 12} height="14" fill="transparent" />
+          )}
+          <text
+            x={cx + r0 - gap}
+            y={cy + (full ? 12 : 9)}
+            textAnchor="middle"
+            fontSize={full ? 9 : 7}
+            fill={tipsOn ? 'var(--text-muted)' : 'var(--text-faint)'}
+            textDecoration={tipsOn ? 'underline' : undefined}
+          >
+            S
+          </text>
+        </g>
+      </g>
+    );
+  } else if (p.stochArcTf) {
     const rA = R - (full ? 36 : 22);
     const sw = full ? 4 : 3;
     const k = arcReading ? Math.max(0, Math.min(100, arcReading.k)) : null;
@@ -372,7 +475,7 @@ export function GridGauge(p: GridGaugeProps) {
   // stronger colour the bigger the bar compared with recent ones.
   let macdArc: React.ReactNode = null;
   if (p.macdValue !== undefined) {
-    const rM = R - (full ? 48 : 30);
+    const rM = three ? R - (full ? 34 : 21) - 3 * (full ? 8 : 5) : R - (full ? 48 : 30);
     const sw = full ? 4 : 3;
     const v = p.macdValue;
     const mid = START + SWEEP / 2;
@@ -458,7 +561,9 @@ export function GridGauge(p: GridGaugeProps) {
   // Price readout inside the dial, centred above the hub; sized to fit inside the innermost ring.
   const readoutY = cy - (full ? 8 : 5);
   const ringsY = full ? cy + 44 : cy + 30;
-  const innerR = R - (full ? 48 : 30);
+  const innerR = three
+    ? R - (full ? 34 : 21) - (p.macdValue !== undefined ? 3 : 2) * (full ? 8 : 5) - (full ? 4 : 3)
+    : R - (full ? 48 : 30);
   // The dial's two ends are the lines that will fill next: buy (left) and sell (right).
   const downLevel = levelAt(p.grid, Math.max(0, m.windowStart));
   const upLevel = levelAt(p.grid, Math.min(p.grid.rows, m.windowEnd));

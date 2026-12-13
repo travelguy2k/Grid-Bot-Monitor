@@ -68,6 +68,8 @@ export interface WidgetBot {
   dayStartGrids: number | null;
   gridsToday: number | null;
   grid: { lower: number; upper: number; rows: number; mode: string } | null;
+  /** Grid line the bot was paused at (the paused counter's reference), for the widget. */
+  pauseLine?: number | null;
 }
 
 /** What the background job needs to check Stoch RSI and notify while the app is closed. */

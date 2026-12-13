@@ -129,7 +129,22 @@ export function Settings() {
           hint="Centred at the top: swings right in green when MACD is above its signal, left in red when below."
         />
         <div className="mt-1 mb-3">
-          <div className="mb-1 text-[13px] text-muted">Arc timeframe</div>
+          <div className="mb-1 text-[13px] text-muted">Stoch RSI arcs</div>
+          <Segmented
+            size="sm"
+            value={s.gaugeStochArcs}
+            onChange={(gaugeStochArcs) => set({ gaugeStochArcs })}
+            label="Stoch RSI arcs"
+            options={[
+              { value: 'three', label: '5m · 15m · 1h' },
+              { value: 'one', label: 'One timeframe' },
+            ]}
+          />
+        </div>
+        <div className="mt-1 mb-3">
+          <div className="mb-1 text-[13px] text-muted">
+            {s.gaugeStochArcs === 'three' ? 'MACD timeframe' : 'Arc timeframe'}
+          </div>
           <Segmented
             size="sm"
             value={s.gaugeStochArcTf}
