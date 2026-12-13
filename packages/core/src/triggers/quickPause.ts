@@ -15,7 +15,8 @@ export interface QuickPauseDefaults {
 export const DEFAULT_QUICK_PAUSE: QuickPauseDefaults = {
   global: { offset: { kind: 'pct', value: 1.5 }, direction: 'either' },
   perSymbol: {},
-  presetChips: [0.01, 0.02, 0.04, 0.08],
+  // Percent values: 1 means 1%.
+  presetChips: [1, 2, 4, 6, 8, 10],
 };
 
 export function quickPauseDefaultFor(symbol: string, d: QuickPauseDefaults): QuickPauseDefault {

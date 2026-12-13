@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  DEFAULT_QUICK_PAUSE,
   QuickPauseError,
   averages,
   describeCondition,
@@ -129,6 +130,16 @@ function PauseSheet({ botId }: { botId: string }) {
 
 // ------------------------------------------------------------------ Quick pause
 
+/** Round a price step to two significant digits, snapped to 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8 (×10ⁿ). */
+export function nicePrice(x: number, precision: number): number {
+  if (!(x > 0)) return 0;
+  const e = Math.floor(Math.log10(x));
+  const f = x / 10 ** e;
+  const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  const best = steps.reduce((a, b) => (Math.abs(b - f) < Math.abs(a - f) ? b : a));
+  return Number((best * 10 ** e).toFixed(Math.max(0, Math.min(precision, 10))));
+}
+
 function QuickPauseSheet({ botId }: { botId: string }) {
   const v = useBot(botId);
   const settings = useStore(engine.store, (s) => s.settings);
@@ -152,10 +163,15 @@ function QuickPauseSheet({ botId }: { botId: string }) {
   }
   const blocked = engine.controlsBlockedReason(botId);
   const base = v.detail.symbol.replace(/_PERP$/, '');
-  const chips =
-    kind === 'pct'
-      ? settings.quickPause.presetChips
-      : [0.5, 1, 1.5, 2].map((pct) => Number(((ref * pct) / 100).toFixed(v.pricePrecision)));
+  // Older versions saved fractions (0.01 meant 1%): use the current defaults instead.
+  const pctChips = settings.quickPause.presetChips.some((c) => c < 0.5)
+    ? DEFAULT_QUICK_PAUSE.presetChips
+    : settings.quickPause.presetChips;
+  // Price chips: the same moves as the % chips, in the coin's price, rounded to tidy numbers.
+  const priceChips = [...new Set(pctChips.map((pct) => nicePrice((ref * pct) / 100, v.pricePrecision)))].filter(
+    (c) => c > 0,
+  );
+  const chips = kind === 'pct' ? pctChips : priceChips;
   return (
     <BottomSheet open onClose={close} title={`Quick pause ${short(v.detail.symbol)}`} testId="quick-sheet">
       <div className="space-y-4">
@@ -171,7 +187,7 @@ function QuickPauseSheet({ botId }: { botId: string }) {
           ]}
           onChange={(k) => {
             setKind(k);
-            setValue(k === 'pct' ? '1.5' : String(chips[1] ?? ''));
+            setValue(k === 'pct' ? '1.5' : String(priceChips[1] ?? ''));
           }}
           label="Offset type"
         />
