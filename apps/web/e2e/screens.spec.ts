@@ -135,6 +135,9 @@ test('card: hold Next line to arm a pause at the next grid line', async ({ page 
   await page.setViewportSize({ width: 390, height: 844 });
   await openDemo(page);
   await expect(page.getByTestId('next-line-XRP')).toContainText('Next line');
+  await page.getByTestId('bot-card-XRP').getByTestId('control-row').scrollIntoViewIfNeeded();
+  await page.mouse.wheel(0, 200);
+  await page.getByTestId('bot-card-XRP').getByTestId('control-row').screenshot({ path: `${OUT}/control-row-390.png` });
   await hold(page, 'next-line-XRP');
   await expect(page.getByTestId('next-line-XRP')).toContainText('Armed');
   await expect(page.getByTestId('next-line-XRP')).toContainText('↓');

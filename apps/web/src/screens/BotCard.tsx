@@ -105,6 +105,7 @@ export function BotCard({ id }: { id: string }) {
         label="Pause"
         sublabel="hold"
         tone="warn"
+        className="!w-auto min-w-0 flex-1"
         icon={<PauseIcon />}
         disabled={!!v.pending}
         testId={`pause-${short(d.symbol)}`}
@@ -118,6 +119,7 @@ export function BotCard({ id }: { id: string }) {
         label="Quick"
         sublabel={quickLabel}
         tone="accent"
+        className="!w-auto min-w-0 flex-1"
         icon={<BoltIcon />}
         disabled={!!v.pending}
         testId={`quick-${short(d.symbol)}`}
@@ -479,13 +481,15 @@ export function BotCard({ id }: { id: string }) {
   );
 }
 
-/** Pause bars over a grid line: "pause at the next line". */
+/** Pause bars over a dashed grid line, in the same 12×12 box as the other button icons. */
 function LinePauseIcon() {
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
-      <rect x="5" y="2" width="2.6" height="9" rx="1" fill="currentColor" />
-      <rect x="10.4" y="2" width="2.6" height="9" rx="1" fill="currentColor" />
-      <line x1="1.5" y1="14.5" x2="16.5" y2="14.5" stroke="currentColor" strokeWidth="1.6" strokeDasharray="2.5 2" />
-    </svg>
+    <g fill="currentColor">
+      <rect x="1.5" y="0" width="3.5" height="8" rx="1" />
+      <rect x="7" y="0" width="3.5" height="8" rx="1" />
+      <rect x="0" y="10.5" width="2.5" height="1.5" rx="0.5" />
+      <rect x="4.75" y="10.5" width="2.5" height="1.5" rx="0.5" />
+      <rect x="9.5" y="10.5" width="2.5" height="1.5" rx="0.5" />
+    </g>
   );
 }
