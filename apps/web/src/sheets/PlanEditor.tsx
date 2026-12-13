@@ -32,21 +32,52 @@ const CONDITIONS: { id: string; c: StochCondition | 'smart' }[] = [
   { id: 'k_le', c: { kind: 'k_level', op: '<=', level: 50 } },
 ];
 
-/** What each condition means, shown under the picker. */
-const CONDITION_HELP: Record<string, string> = {
-  smart:
-    'Picks for you from the last 5 minutes: after a rise it waits for "▼ out of OB", after a drop for "▲ out of OS".',
-  k_cross_up_out_of_os:
-    'Resumes when %K climbs back up through the oversold line: the selling looks done and price is turning up.',
-  k_cross_down_out_of_ob:
-    'Resumes when %K falls back down through the overbought line: the buying looks done and price is turning down.',
-  kd_bull_cross_in_os:
-    'Resumes when %K crosses above %D while still oversold: an early sign of a turn up (fires sooner, more false starts).',
-  kd_bear_cross_in_ob:
-    'Resumes when %K crosses below %D while still overbought: an early sign of a turn down (fires sooner, more false starts).',
-  k_ge: 'Resumes as soon as %K is at or above the level.',
-  k_le: 'Resumes as soon as %K is at or below the level.',
-};
+/** Plain-language name for each condition in the picker; `lv` is the level it will use. */
+function conditionLabel(id: string, lv: number): string {
+  switch (id) {
+    case 'k_cross_up_out_of_os':
+      return `Rising out of oversold (%K climbs back above ${lv})`;
+    case 'k_cross_down_out_of_ob':
+      return `Falling out of overbought (%K drops back below ${lv})`;
+    case 'kd_bull_cross_in_os':
+      return `Early turn up (%K crosses above %D while below ${lv})`;
+    case 'kd_bear_cross_in_ob':
+      return `Early turn down (%K crosses below %D while above ${lv})`;
+    case 'k_ge':
+      return `%K at or above ${lv}`;
+    case 'k_le':
+      return `%K at or below ${lv}`;
+    default:
+      return id;
+  }
+}
+
+/** What each condition means and when to use it, shown under the picker. */
+function conditionHelp(id: string, lv: number, move5m: number | null): string {
+  switch (id) {
+    case 'smart': {
+      const up = (move5m ?? 0) >= 0;
+      const pct = move5m === null ? '' : ` (${move5m >= 0 ? '+' : ''}${move5m.toFixed(2)}% in the last 5 minutes)`;
+      return up
+        ? `Smart looks at the last 5 minutes and picks for you. Price rose${pct}, so it waits for the rise to tire: "Falling out of overbought", when %K drops back below 80. Good after a pump: the grid restarts once the buying fades.`
+        : `Smart looks at the last 5 minutes and picks for you. Price fell${pct}, so it waits for the drop to tire: "Rising out of oversold", when %K climbs back above 20. Good after a dump: the grid restarts once the selling fades.`;
+    }
+    case 'k_cross_up_out_of_os':
+      return `Waits until %K has been at or below ${lv} (oversold) and then climbs back above it. Means the selling has run out and price is starting to turn up. Use it after a sharp drop. Fires later but more reliably than "Early turn up".`;
+    case 'k_cross_down_out_of_ob':
+      return `Waits until %K has been at or above ${lv} (overbought) and then drops back below it. Means the buying has run out and price is starting to turn down. Use it after a sharp rise. Fires later but more reliably than "Early turn down".`;
+    case 'kd_bull_cross_in_os':
+      return `Fires when the fast line (%K) crosses above the slow line (%D) while both are still below ${lv}. Catches a turn up sooner than "Rising out of oversold", but more of these turns fail and price keeps falling.`;
+    case 'kd_bear_cross_in_ob':
+      return `Fires when the fast line (%K) crosses below the slow line (%D) while both are still above ${lv}. Catches a turn down sooner than "Falling out of overbought", but more of these turns fail and price keeps rising.`;
+    case 'k_ge':
+      return `Fires as soon as %K is at or above ${lv}, whichever way it got there. Simple, but it doesn't wait for a turn.`;
+    case 'k_le':
+      return `Fires as soon as %K is at or below ${lv}, whichever way it got there. Simple, but it doesn't wait for a turn.`;
+    default:
+      return '';
+  }
+}
 
 /** Which level the condition uses, its default, and the range the stepper allows. */
 function levelSpec(id: string): { def: number; min: number; max: number; name: string } | null {
@@ -504,13 +535,13 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             {CONDITIONS.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.c === 'smart'
-                  ? `Smart: ${describeCondition(smartDefaultCondition(v.move5m ?? 0))}`
-                  : describeCondition(c.c.kind === 'k_level' ? { ...c.c, level } : c.c)}
+                  ? `Smart: ${conditionLabel(smartDefaultCondition(v.move5m ?? 0).kind, (v.move5m ?? 0) >= 0 ? 80 : 20)}`
+                  : conditionLabel(c.id, c.id === condId ? level : (levelSpec(c.id)?.def ?? 50))}
               </option>
             ))}
           </select>
           <p className="text-[12px] leading-snug text-faint" data-testid="condition-help">
-            {CONDITION_HELP[condId]}
+            {conditionHelp(condId, level, v.move5m)}
           </p>
           {levelSpec(condId) &&
             (() => {

@@ -77,7 +77,10 @@ export function BotCard({ id }: { id: string }) {
   const prec = v.pricePrecision;
   const paused = d.status === 'paused';
   // While paused the counter shows Stoch RSI meters, so the chips leave the bottom row.
-  const rowStoch = showStoch && !(paused && showGauge && 'grid' in d);
+  // The three Stoch RSI arcs on the running gauge replace the chips too.
+  const threeArcs =
+    showGauge && 'grid' in d && !paused && settings.gaugeStochArc && settings.gaugeStochArcs === 'three';
+  const rowStoch = showStoch && !(paused && showGauge && 'grid' in d) && !threeArcs;
   const planText = v.plan
     ? summarizePlan(
         v.plan.plan,
@@ -174,7 +177,7 @@ export function BotCard({ id }: { id: string }) {
           <div className="relative">
             {showGauge && 'grid' in d && (
               <div className="relative -mx-1 mt-1 flex justify-center">
-                {/* Upper corners: today's profit (left) and grids completed today (right). */}
+                {/* Upper corners: today's profit in USDT (left) and coins earned today (right). */}
                 <button
                   className="absolute top-0 left-1 z-10 flex min-h-[32px] flex-col items-start text-left"
                   onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'profit_today' })}
@@ -189,19 +192,18 @@ export function BotCard({ id }: { id: string }) {
                 </button>
                 <button
                   className="absolute top-0 right-1 z-10 flex min-h-[32px] flex-col items-end text-right"
-                  onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'apr_today' })}
+                  onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'tokens_today' })}
+                  data-testid="tokens-today"
                 >
                   <span className="label flex items-center">
                     <Tip
-                      title={'APR'}
-                      text={
-                        "This bot's grid profit today, as a yearly rate on its investment. Faded early in the day."
-                      }
+                      title={'Coins earned today'}
+                      text={'Coins this grid has added to (or taken from) its holdings today.'}
                     />
-                    APR
+                    {d.kind === 'futures_grid' && d.coinMargined ? d.marginCoin : d.base} today
                   </span>
-                  <span className={`num text-[15px] font-semibold ${today.aprEarly ? 'opacity-50' : ''}`}>
-                    {today.apr === null ? '—' : `${fmtNum(today.apr, 0)}%`}
+                  <span className={`num text-[15px] font-semibold ${toneClass[toneOf(today.tokens)]}`}>
+                    {fmtTokens(today.tokens)}
                   </span>
                 </button>
                 {!paused && (
@@ -270,17 +272,16 @@ export function BotCard({ id }: { id: string }) {
             <div className="grid grid-cols-3 gap-x-2 text-[12px]" data-testid="stats-line">
               <button
                 className="flex min-h-[32px] items-center gap-1 justify-self-start"
-                onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'tokens_today' })}
+                onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'apr_today' })}
+                data-testid="apr-stat"
               >
-                <span className="text-faint">
-                  {d.kind === 'futures_grid' && d.coinMargined ? d.marginCoin : d.base}
-                </span>
-                <span className={`num font-medium ${toneClass[toneOf(today.tokens)]}`}>
-                  {fmtTokens(today.tokens)}
+                <span className="text-faint">APR</span>
+                <span className={`num font-medium ${today.aprEarly ? 'opacity-50' : ''}`}>
+                  {today.apr === null ? '—' : `${fmtNum(today.apr, 0)}%`}
                 </span>
                 <Tip
-                  title={'Coins earned today'}
-                  text={'Coins this grid has added to (or taken from) its holdings today.'}
+                  title={'APR'}
+                  text={"This bot's grid profit today, as a yearly rate on its investment. Faded early in the day."}
                 />
               </button>
               {isFutures && (

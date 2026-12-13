@@ -79,15 +79,15 @@ test('a short tap never pauses', async ({ page }) => {
   await expect(page.getByTestId('bot-card-XRP').getByText('Running')).toBeVisible();
 });
 
-test('tapping a Stoch chip switches the gauge arc timeframe', async ({ page }) => {
+test('running gauge: three Stoch RSI arcs replace the chips; coins today top right', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openDemo(page, 'dark');
-  const chip = page.getByTestId('stoch-chip-15m').first();
-  await chip.click();
-  await expect(chip).toHaveAttribute('aria-pressed', 'true');
-  // Default: three arcs (5m, 15m, 1h), each with a direction marker.
-  const arcs = page.getByTestId('stoch-arcs').first();
-  for (const tf of ['5m', '15m', '1h']) await expect(arcs.getByTestId(`stoch-arc-${tf}`)).toBeVisible();
+  const card = page.getByTestId('bot-card-XRP');
+  const arcs = card.getByTestId('stoch-arcs');
+  for (const tf of ['1h', '5m', '15m']) await expect(arcs.getByTestId(`stoch-arc-${tf}`)).toBeVisible();
+  await expect(card.getByTestId('stoch-chip-15m')).toHaveCount(0);
+  await expect(card.getByTestId('tokens-today')).toBeVisible();
+  await expect(card.getByTestId('apr-stat')).toBeVisible();
   await page.screenshot({ path: `${OUT}/gauge-three-arcs-390.png` });
 });
 
