@@ -167,6 +167,8 @@ export function mapFuturesGrid(
     : rawTrend;
   const up = inv(num(d.triggerResumePriceUp) || null);
   const down = inv(num(d.triggerResumePriceDown) || null);
+  const pUp = inv(num(d.triggerPausePriceUp) || null);
+  const pDown = inv(num(d.triggerPausePriceDown) || null);
   return {
     id: botId,
     kind: 'futures_grid',
@@ -195,6 +197,7 @@ export function mapFuturesGrid(
     pausePrice: inv(num(d.pausePrice) || null),
     // Coin-margined up/down swap when turned the right way up.
     resumeTriggers: coinMargined ? { up: down, down: up } : { up, down },
+    pauseTriggers: coinMargined ? { up: pDown, down: pUp } : { up: pUp, down: pDown },
     tpSlActiveWhilePaused: { tp: d.stopProfitEnabled !== false, sl: d.stopLossEnabled !== false },
     // Cross-margin variants (cateType FULLY_HEDGING) and copy sub-bots are refused by pauseCheck; the UI shows its reason.
     // Coin-margined trigger prices are turned back into contract prices by the controller.

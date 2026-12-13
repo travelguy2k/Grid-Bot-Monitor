@@ -123,6 +123,12 @@ export function Settings() {
           hint="0 at the left end, 100 at the right. Greener toward 0, redder toward 100."
         />
         <Toggle
+          checked={s.gaugeSpeedArc}
+          onChange={(gaugeSpeedArc) => set({ gaugeSpeedArc })}
+          label="Speed arc inside the gauge"
+          hint="The outermost thin arc: how far price moved in 5 minutes, against your sudden-move alert level. Amber, then red, as it gets close."
+        />
+        <Toggle
           checked={s.gaugeMacdArc}
           onChange={(gaugeMacdArc) => set({ gaugeMacdArc })}
           label="MACD arc inside the gauge"

@@ -14,11 +14,10 @@ import {
 } from '@gridwatch/core';
 import { engine, short, type BotView } from '../engine/engine';
 import { useStore } from '../engine/store';
-import { deviceWord } from '../platform/native';
 import { verifyPassphrase } from '../engine/vault';
 import { PriceChart } from '../ui/PriceChart';
 import { StochChips } from '../ui/StochChips';
-import { botToday, fmtBotAmount, kindLabel, liqDistancePct } from '../ui/botStats';
+import { botToday, fmtBotAmount, kindLabel, liqDistancePct, pionexTriggerText } from '../ui/botStats';
 import { fmtDateTime, fmtDuration, fmtNum, fmtPrice, fmtSigned, fmtUsd } from '../ui/format';
 import {
   BoltIcon,
@@ -42,11 +41,11 @@ function useBot(id: string): BotView | undefined {
 
 // ------------------------------------------------------------------ Pause
 
-function PauseSheet({ botId }: { botId: string }) {
+function PauseSheet({ botId, line = false }: { botId: string; line?: boolean }) {
   const v = useBot(botId);
   const [keepTp, setKeepTp] = useState(true);
   const [keepSl, setKeepSl] = useState(true);
-  const [when, setWhen] = useState<'now' | 'line'>('now');
+  const [when, setWhen] = useState<'now' | 'line'>(line ? 'line' : 'now');
   const [side, setSide] = useState<'buy' | 'sell' | 'either'>('either');
   const editor = usePlanEditor(v!);
   if (!v || v.detail.kind !== 'futures_grid') return null;
@@ -94,7 +93,7 @@ function PauseSheet({ botId }: { botId: string }) {
                 ]
                   .filter(Boolean)
                   .join(' or ')}
-                , so that line has filled. Watched on this {deviceWord()} while the app is open.
+                , so that line has filled. Sent to Pionex, so it fires even with the app closed. Pionex's API can't cancel it afterwards: cancel in the Pionex app.
               </p>
             </>
           )}
@@ -406,6 +405,11 @@ function ResumeSheet({ botId }: { botId: string }) {
                 .join(' or ')}
               . Pionex watches it, even with the app closed.
             </p>
+            {pionexTriggerText(v, next.up, next.down) && (
+              <p className="text-[12px] text-faint" data-testid="pionex-units-next">
+                {pionexTriggerText(v, next.up, next.down)}
+              </p>
+            )}
           </>
         )}
         <Button tone="ghost" className="w-full" onClick={() => engine.open({ kind: 'trigger', botId })}>
@@ -723,7 +727,7 @@ export function SheetHost() {
   if (!sheet) return null;
   switch (sheet.kind) {
     case 'pause':
-      return <PauseSheet key={sheet.botId} botId={sheet.botId} />;
+      return <PauseSheet key={sheet.botId} botId={sheet.botId} line={sheet.line} />;
     case 'quick_pause':
       return <QuickPauseSheet key={sheet.botId} botId={sheet.botId} />;
     case 'trigger':

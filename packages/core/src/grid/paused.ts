@@ -100,3 +100,45 @@ export function lotsWhileRunning(g: GridParams, price: number, lots: CostLot[]):
   const c = gridCoordinate(g, price);
   return lots.filter((l) => c < l.sellLine - EPS);
 }
+
+/** How one pause worked out, in grids (one grid = one normal grid's profit). */
+export interface PausePayoff {
+  /** Grids a running bot would have completed during the pause (upward line crossings seen). */
+  missed: number;
+  /** Extra from resuming above the pause line: held coins sold at the higher price at once. */
+  gainedSells: number;
+  /** Extra from resuming below it: missed buy lines all bought at the lower price. */
+  gainedBuys: number;
+  /** gainedSells + gainedBuys − missed. Above 0: the pause paid off. */
+  net: number;
+  /** Lines between the pause line and the resume price: + up, − down. */
+  moved: number;
+}
+
+/**
+ * Pause payoff. A running bot earns one grid per upward line crossing. The paused bot earns
+ * nothing while paused, but on resume:
+ * - above the pause line it sells the waiting coins at the current price (`gridsIfResumed`);
+ * - below it, it buys every missed line at once at the resume price. A running bot would have
+ *   bought them a line apart, so each later sell earns 0, 1, … N−1 grids more: N × (N − 1) / 2.
+ * `upCrossings` counts the upward crossings seen while paused (the app sees only while it is open).
+ */
+export function pausePayoff(
+  g: GridParams,
+  refLine: number,
+  resumePrice: number,
+  lots: CostLot[],
+  upCrossings: number,
+): PausePayoff {
+  const v = pauseView(g, refLine, resumePrice, lots);
+  let gainedBuys = 0;
+  for (let k = 1; k <= v.buysWaiting; k++) {
+    const line = refLine - k;
+    const lineBelow = line - 1;
+    const gap = lineBelow >= 0 ? levelAt(g, line) - levelAt(g, lineBelow) : levelAt(g, line + 1) - levelAt(g, line);
+    if (gap > 0) gainedBuys += Math.max(0, (levelAt(g, line) - resumePrice) / gap);
+  }
+  const missed = Math.max(upCrossings, v.sellsWaiting);
+  const gainedSells = v.gridsIfResumed;
+  return { missed, gainedSells, gainedBuys, net: gainedSells + gainedBuys - missed, moved: v.crossed };
+}

@@ -110,7 +110,8 @@ test('pause at next grid line, then resume at next grid line', async ({ page }) 
   await expect(page.getByTestId('line-pause-preview')).toContainText('sell line');
   await page.screenshot({ path: `${OUT}/sheet-pause-line-390.png` });
   await hold(page, 'confirm-pause');
-  await expect(page.getByTestId('armed-pause')).toBeVisible();
+  await expect(page.getByTestId('next-line-XRP')).toContainText('Armed');
+  await page.screenshot({ path: `${OUT}/card-armed-390.png` });
   // Push price through the next line in the demo: the armed pause fires.
   await page.getByRole('button', { name: 'XRP spike +3%' }).click();
   await expect(page.getByTestId('paused-panel')).toBeVisible({ timeout: 30_000 });
@@ -119,5 +120,23 @@ test('pause at next grid line, then resume at next grid line', async ({ page }) 
   await page.keyboard.press('Escape');
   await page.getByTestId('resume-XRP').click();
   await hold(page, 'resume-next-line');
-  await expect(page.getByTestId('paused-panel')).toContainText('Pionex is watching', { timeout: 15_000 });
+  // Pionex holds the trigger, or (the demo spike still running) it has already fired and resumed.
+  await expect(
+    page.getByTestId('paused-panel').filter({ hasText: 'Pionex is watching' }).or(page.getByTestId('pause-XRP')),
+  ).toBeVisible({ timeout: 15_000 });
+  // The pause is in History → Pauses.
+  await page.getByTestId('tab-history').click();
+  await page.getByRole('radio', { name: 'Pauses' }).click();
+  await expect(page.getByTestId('pause-episode').first()).toContainText('XRP');
+  await page.screenshot({ path: `${OUT}/history-pauses-390.png` });
+});
+
+test('card: hold Next line to arm a pause at the next grid line', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  await expect(page.getByTestId('next-line-XRP')).toContainText('Next line');
+  await hold(page, 'next-line-XRP');
+  await expect(page.getByTestId('next-line-XRP')).toContainText('Armed');
+  await expect(page.getByTestId('next-line-XRP')).toContainText('↓');
+  await expect(page.getByTestId('next-line-XRP')).toContainText('↑');
 });

@@ -105,6 +105,8 @@ export interface FuturesGridDetail extends BotSummary {
   marginBalance: number | null;
   pausePrice: number | null;
   resumeTriggers: { up: number | null; down: number | null };
+  /** Pionex-side conditional pause levels (shown the right way up); null when none is set. */
+  pauseTriggers?: { up: number | null; down: number | null };
   tpSlActiveWhilePaused: { tp: boolean; sl: boolean };
   controllable: boolean;
 }
@@ -253,7 +255,14 @@ export interface DailyStatsRow {
 // ---------------------------------------------------------------- audit & alerts
 
 export type AuditAction =
-  'pause' | 'resume' | 'quick_pause' | 'set_trigger' | 'cancel_trigger' | 'trigger_fired' | 'pause_all';
+  | 'pause'
+  | 'resume'
+  | 'quick_pause'
+  | 'set_trigger'
+  | 'cancel_trigger'
+  | 'trigger_fired'
+  | 'pause_all'
+  | 'set_pause_trigger';
 
 export interface AuditEntry {
   id: string;

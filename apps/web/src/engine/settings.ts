@@ -46,6 +46,8 @@ export interface Settings {
   stochGlowLevel: number;
   /** MACD histogram as an inner arc, centred at the top: right/green when positive, left/red when negative. */
   gaugeMacdArc: boolean;
+  /** Speed arc (5-minute move against the spike alert level), the outermost inner arc. */
+  gaugeSpeedArc: boolean;
   gaugeStochRings: boolean;
   perCardGauge: Record<string, boolean>;
   showStoch: boolean;
@@ -88,6 +90,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gaugeStochArcs: 'three',
   stochGlowLevel: 10,
   gaugeMacdArc: true,
+  gaugeSpeedArc: true,
   gaugeStochRings: true,
   perCardGauge: {},
   showStoch: true,

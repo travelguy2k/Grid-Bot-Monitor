@@ -15,7 +15,8 @@ import {
   macdGaugeValue,
   statusTone,
 } from '../ui/botStats';
-import { fmtTokens, fmtDuration, fmtNum, fmtPrice, fmtSigned, fmtUsd, toneClass, toneOf } from '../ui/format';
+import { useNow } from '../ui/useNow';
+import { fmtAgo, fmtTokens, fmtDuration, fmtNum, fmtPrice, fmtSigned, fmtUsd, toneClass, toneOf } from '../ui/format';
 import { BoltIcon, Card, HoldButton, LiveNum, PauseIcon, Pill, PlayIcon } from '../ui/primitives';
 
 export function gaugeTriggers(v: BotView): GaugeTrigger[] {
@@ -59,6 +60,7 @@ export function BotCard({ id }: { id: string }) {
   const settings = useStore(engine.store, (s) => s.settings);
   const conn = useStore(engine.store, (s) => s.connection);
   useStore(engine.store, (s) => s.caps);
+  const now = useNow(10_000);
   if (!v) return null;
   const d = v.detail;
   const st = statusTone(v);
@@ -76,6 +78,9 @@ export function BotCard({ id }: { id: string }) {
   const quickLabel = `${quick.direction === 'either' ? '±' : quick.direction === 'up' ? '+' : '−'}${quick.offset.kind === 'pct' ? `${quick.offset.value}%` : quick.offset.value}`;
   const prec = v.pricePrecision;
   const paused = d.status === 'paused';
+  // Data age: Pionex status is polled every few seconds; after 2 minutes without news, say so and grey out.
+  const ageMs = v.updatedAt > 0 ? Math.max(0, now - v.updatedAt) : null;
+  const dataStale = conn !== 'live' || (ageMs !== null && ageMs > 120_000);
   // While paused the counter shows Stoch RSI meters, so the chips leave the bottom row.
   // The three Stoch RSI arcs on the running gauge replace the chips too.
   const threeArcs =
@@ -92,6 +97,7 @@ export function BotCard({ id }: { id: string }) {
   const canControl = isFutures && !(blocked && d.status !== 'canceled');
   let left: React.ReactNode = null;
   let right: React.ReactNode = null;
+  let middle: React.ReactNode = null;
   if (canControl && d.status === 'running') {
     left = (
       <HoldButton
@@ -117,6 +123,43 @@ export function BotCard({ id }: { id: string }) {
         testId={`quick-${short(d.symbol)}`}
         onTap={() => engine.open({ kind: 'quick_pause', botId: id })}
         onHold={() => engine.guarded('Quick pause', () => void engine.quickPause(id))}
+      />
+    );
+    // The gap between the two: pause at the next grid line, either side, in one hold.
+    middle = v.armedPause ? (
+      <button
+        type="button"
+        className="flex min-h-[84px] min-w-0 flex-1 flex-col items-center justify-center rounded-xl border border-warn/40 bg-warn/10 px-1 text-[13px] leading-tight font-semibold text-warn"
+        data-testid={`next-line-${short(d.symbol)}`}
+        onClick={() => engine.cancelArmedPause(id)}
+      >
+        Armed
+        {v.armedPause.upLine !== null && (
+          <span className="num text-[11px] font-normal">↑ {fmtPrice(v.armedPause.upLine, prec)}</span>
+        )}
+        {v.armedPause.downLine !== null && (
+          <span className="num text-[11px] font-normal">↓ {fmtPrice(v.armedPause.downLine, prec)}</span>
+        )}
+        <span className="mt-0.5 text-[10px] font-normal text-muted">
+          {v.armedPause.executor === 'pionex' ? 'Pionex watching' : 'tap to cancel'}
+        </span>
+      </button>
+    ) : (
+      <HoldButton
+        compact
+        label="Next line"
+        sublabel="hold"
+        tone="warn"
+        icon={<LinePauseIcon />}
+        className="!w-auto min-w-0 flex-1"
+        disabled={!!v.pending || !engine.pauseLinesFor(id)}
+        testId={`next-line-${short(d.symbol)}`}
+        onTap={() => engine.open({ kind: 'pause', botId: id, line: true })}
+        onHold={() =>
+          engine.guarded('Pause a bot', () =>
+            engine.armLinePause(id, 'either', { keepTakeProfit: true, keepStopLoss: true }),
+          )
+        }
       />
     );
   } else if (canControl && paused) {
@@ -159,7 +202,13 @@ export function BotCard({ id }: { id: string }) {
             <Pill tone={st.tone} pulse={st.pulse}>
               {st.text}
             </Pill>
-            <span className="truncate text-[11px] text-faint">{kindShort(v)}</span>
+            {dataStale && v.updatedAt > 0 ? (
+              <span className="truncate text-[11px] text-warn" data-testid="data-age">
+                updated {fmtAgo(v.updatedAt, now)}
+              </span>
+            ) : (
+              <span className="truncate text-[11px] text-faint">{kindShort(v)}</span>
+            )}
           </span>
           <span className="flex shrink-0 items-baseline gap-1.5">
             <span className={`num text-[11px] ${toneClass[toneOf(v.move5m)]}`}>
@@ -174,7 +223,10 @@ export function BotCard({ id }: { id: string }) {
         {/* Indicator background: from the gauge down to the Stoch chips, full card width. */}
         <div className="relative -mx-4 px-4 pb-1">
           {showGauge && <IndicatorBackdrop symbol={d.symbol} />}
-          <div className="relative">
+          <div
+            className={`relative transition-[filter,opacity] ${dataStale ? 'opacity-60 grayscale' : ''}`}
+            data-stale={dataStale ? 'true' : undefined}
+          >
             {showGauge && 'grid' in d && (
               <div className="relative -mx-1 mt-1 flex justify-center">
                 {/* Upper corners: today's profit in USDT (left) and coins earned today (right). */}
@@ -183,8 +235,15 @@ export function BotCard({ id }: { id: string }) {
                   onClick={() => engine.open({ kind: 'stat', botId: id, stat: 'profit_today' })}
                 >
                   <span className="label flex items-center">
-                    Today
-                    <Tip title={'Today'} text={"This bot's grid profit today in USDT."} />
+                    Today{v.today?.partial ? '*' : ''}
+                    <Tip
+                      title={'Today'}
+                      text={
+                        v.today?.partial
+                          ? "This bot's grid profit today in USDT. * Counted from when the app first opened today: Pionex has no fill history, so anything earlier today isn't included."
+                          : "This bot's grid profit today in USDT."
+                      }
+                    />
                   </span>
                   <span className={`num text-[15px] font-semibold ${toneClass[toneOf(today.profit)]}`}>
                     {fmtSigned(today.profit, 2)}
@@ -252,6 +311,7 @@ export function BotCard({ id }: { id: string }) {
                     showStoch={false}
                     stochArcTf={settings.gaugeStochArc ? settings.gaugeStochArcTf : null}
                     stochArcsAll={settings.gaugeStochArcs === 'three'}
+                    hideSpeed={!settings.gaugeSpeedArc}
                     macdValue={
                       settings.gaugeMacdArc ? macdGaugeValue(d.symbol, settings.gaugeStochArcTf) : undefined
                     }
@@ -317,32 +377,6 @@ export function BotCard({ id }: { id: string }) {
           </div>
         </div>
 
-        {v.armedPause && !paused && (
-          <div
-            className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-warn/30 bg-warn/10 p-3 text-[13px]"
-            data-testid="armed-pause"
-          >
-            <span>
-              <span className="font-medium text-warn">Pauses at </span>
-              <span className="num">
-                {[
-                  v.armedPause.downLine !== null ? `${fmtPrice(v.armedPause.downLine, prec)} ↓` : null,
-                  v.armedPause.upLine !== null ? `${fmtPrice(v.armedPause.upLine, prec)} ↑` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' or ')}
-              </span>
-              <span className="block text-[12px] text-faint">Next grid line. Keep the app open.</span>
-            </span>
-            <button
-              type="button"
-              className="min-h-[40px] rounded-lg px-3 text-[13px] font-medium text-muted"
-              onClick={() => engine.cancelArmedPause(id)}
-            >
-              Cancel
-            </button>
-          </div>
-        )}
         {paused && (
           <button
             type="button"
@@ -402,7 +436,8 @@ export function BotCard({ id }: { id: string }) {
         {(left || right || rowStoch) && (
           <div className="mt-3 flex items-stretch gap-1.5" data-testid="control-row">
             {left}
-            <div className="flex min-w-0 flex-1 flex-col">
+            {middle && !rowStoch && middle}
+            <div className={`flex min-w-0 flex-1 flex-col ${middle && !rowStoch ? 'hidden' : ''}`}>
               {rowStoch && (left || right) && (
                 <div className="mb-0.5 flex items-center justify-center text-[10px] leading-none text-faint">
                   <button
@@ -441,5 +476,16 @@ export function BotCard({ id }: { id: string }) {
         )}
       </div>
     </Card>
+  );
+}
+
+/** Pause bars over a grid line: "pause at the next line". */
+function LinePauseIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
+      <rect x="5" y="2" width="2.6" height="9" rx="1" fill="currentColor" />
+      <rect x="10.4" y="2" width="2.6" height="9" rx="1" fill="currentColor" />
+      <line x1="1.5" y1="14.5" x2="16.5" y2="14.5" stroke="currentColor" strokeWidth="1.6" strokeDasharray="2.5 2" />
+    </svg>
   );
 }

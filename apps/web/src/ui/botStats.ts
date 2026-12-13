@@ -1,4 +1,5 @@
 import {
+  toContractTriggers,
   macd,
   fundingToday,
   gridsToday,
@@ -148,4 +149,22 @@ export function macdGaugeValue(symbol: string, tf: '5m' | '15m' | '1h'): number 
   if (last == null || !Number.isFinite(last)) return null;
   const ext = Math.max(...hist.map((h) => (h == null || !Number.isFinite(h) ? 0 : Math.abs(h))));
   return ext > 0 ? Math.max(-1, Math.min(1, last / ext)) : 0;
+}
+
+/**
+ * Coin-margined bots: Pionex trades the contract the other way up (coin per USDT), so a resume
+ * trigger is turned over and its sides swap before it is sent. This spells out exactly what Pionex
+ * receives, so it can be checked against the Pionex app. Null for other bots or with no price level.
+ */
+export function pionexTriggerText(v: BotView, up: number | null, down: number | null): string | null {
+  const d = v.detail;
+  if (d.kind !== 'futures_grid' || !d.coinMargined) return null;
+  const t = toContractTriggers(d, { triggerUp: up, triggerDown: down });
+  const f = (x: number) => String(Number(x.toPrecision(6)));
+  const parts = [
+    t.triggerUp ? `rises to ${f(t.triggerUp)}` : null,
+    t.triggerDown ? `falls to ${f(t.triggerDown)}` : null,
+  ].filter(Boolean);
+  if (!parts.length) return null;
+  return `Pionex receives this in contract units (${d.marginCoin} per USDT): resume when its price ${parts.join(' or ')}.`;
 }

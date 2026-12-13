@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { auditToCsv, drawdown, gridsToday, profitToday } from '@gridwatch/core';
 import { engine, short } from '../engine/engine';
 import { useStore } from '../engine/store';
+import { PauseHistoryCard } from './PauseHistory';
 import { fmtDateTime, fmtNum, fmtPrice, fmtSigned, fmtUsd } from '../ui/format';
 import { Button, Card, Label, Segmented, Sparkline } from '../ui/primitives';
 
@@ -27,7 +28,7 @@ function download(name: string, text: string) {
 }
 
 export function History() {
-  const [view, setView] = useState<'actions' | 'days' | 'equity'>('actions');
+  const [view, setView] = useState<'actions' | 'pauses' | 'days' | 'equity'>('actions');
   const audit = useStore(engine.store, (s) => s.audit);
   const bots = useStore(engine.store, (s) => s.bots);
   const order = useStore(engine.store, (s) => s.order);
@@ -41,6 +42,7 @@ export function History() {
         label="History view"
         options={[
           { value: 'actions', label: 'Actions' },
+          { value: 'pauses', label: 'Pauses' },
           { value: 'days', label: 'Daily' },
           { value: 'equity', label: 'Equity' },
         ]}
@@ -93,6 +95,7 @@ export function History() {
           </ul>
         </Card>
       )}
+      {view === 'pauses' && <PauseHistoryCard />}
       {view === 'days' && (
         <Card className="p-4">
           <Label>Today and yesterday (from this device&apos;s snapshots)</Label>

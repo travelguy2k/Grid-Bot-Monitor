@@ -62,6 +62,23 @@ export interface PauseCheckResult {
 export interface PauseOptions {
   keepTakeProfit?: boolean;
   keepStopLoss?: boolean;
+  /** Pionex-side conditional pause: pause once the market price reaches either level (contract units). */
+  triggerUp?: number | null;
+  triggerDown?: number | null;
+  pricePrecision?: number;
+}
+
+/** Body fields for an immediate or a conditional pause. */
+function pauseMode(opts: PauseOptions): Record<string, unknown> {
+  const p = opts.pricePrecision ?? 8;
+  const up = opts.triggerUp ?? null;
+  const down = opts.triggerDown ?? null;
+  if (up === null && down === null) return { mode: 'immediate' };
+  return {
+    mode: 'conditional',
+    ...(up !== null ? { triggerPausePriceUp: up.toFixed(p) } : {}),
+    ...(down !== null ? { triggerPausePriceDown: down.toFixed(p) } : {}),
+  };
 }
 
 export interface ResumeOptions {
@@ -301,12 +318,12 @@ export class PionexClient {
 
   // ------------------------------------------------------------------ controls (futures grid only)
 
-  async pauseCheck(id: string): Promise<PauseCheckResult> {
+  async pauseCheck(id: string, opts: PauseOptions = {}): Promise<PauseCheckResult> {
     const d = await this.send<Record<string, unknown>>(
       'POST',
       '/api/v1/bot/orders/futuresGrid/pauseCheck',
       {},
-      { buOrderId: id, mode: 'immediate' },
+      { buOrderId: id, ...pauseMode(opts) },
       true,
     );
     return checkResult(d);
@@ -319,7 +336,7 @@ export class PionexClient {
       {},
       {
         buOrderId: id,
-        mode: 'immediate',
+        ...pauseMode(opts),
         stopProfitEnabled: opts.keepTakeProfit ?? true,
         stopLossEnabled: opts.keepStopLoss ?? true,
       },

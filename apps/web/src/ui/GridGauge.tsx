@@ -40,6 +40,8 @@ export interface GridGaugeProps {
   stochArcsAll?: boolean;
   /** MACD histogram scaled to −1…1 for the innermost arc; undefined hides it, null shows a warming-up track. */
   macdValue?: number | null;
+  /** Hide the speed arc (5-minute move). Default shown. */
+  hideSpeed?: boolean;
   size?: 'full' | 'compact';
   /** Small figure drawn at the top of the dial, inside the outer ring (e.g. grids completed today). */
   topStat?: { value: string; label: string } | null;
@@ -650,7 +652,7 @@ export function GridGauge(p: GridGaugeProps) {
         />
         {ticks}
         {/* velocity: 5-minute move against the spike threshold */}
-        {m.velocity.ratio > 0.01 && (
+        {!p.hideSpeed && m.velocity.ratio > 0.01 && (
           <path
             d={arc(cx, cy, R - (full ? 26 : 16), START, Math.max(START + 1, velTo))}
             fill="none"

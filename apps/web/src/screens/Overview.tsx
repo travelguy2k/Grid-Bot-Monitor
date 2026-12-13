@@ -205,6 +205,7 @@ function GaugeCluster() {
                     showStoch={false}
                     stochArcTf={settings.gaugeStochArc ? settings.gaugeStochArcTf : null}
                     stochArcsAll={settings.gaugeStochArcs === 'three'}
+                    hideSpeed={!settings.gaugeSpeedArc}
                     macdValue={
                       settings.gaugeMacdArc ? macdGaugeValue(d.symbol, settings.gaugeStochArcTf) : undefined
                     }

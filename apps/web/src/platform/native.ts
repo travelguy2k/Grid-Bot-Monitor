@@ -102,6 +102,7 @@ interface GridWatchNativePlugin {
   loadCredentials(): Promise<{ key?: string; secret?: string }>;
   confirmIdentity(o: { reason: string }): Promise<{ result: 'ok' | 'cancel' | 'unavailable' }>;
   writeSnapshot(o: { json: string }): Promise<void>;
+  readSnapshot?(): Promise<{ json: string; today: string }>;
   refreshNow(): Promise<void>;
   appVersion(): Promise<{ version: string }>;
   showNotification(o: { title: string; body: string; tag: string }): Promise<void>;
@@ -146,6 +147,29 @@ export async function forgetBackgroundKey(): Promise<void> {
 export async function writeWidgetSnapshot(s: WidgetSnapshot): Promise<void> {
   if (!isNative()) return;
   await Native.writeSnapshot({ json: JSON.stringify(s) });
+}
+
+/**
+ * Start-of-day grid profit and grid count per bot that the phone's background job recorded today
+ * (it refreshes every 15 minutes while the app is closed). Empty when there's none for today.
+ */
+export async function backgroundDayStart(): Promise<Map<string, { profit: number; grids: number | null }>> {
+  const out = new Map<string, { profit: number; grids: number | null }>();
+  if (!isNative() || isDesktop() || !Native.readSnapshot) return out;
+  try {
+    const r = await Native.readSnapshot();
+    const snap = JSON.parse(r.json) as {
+      baseDate?: string;
+      bots?: { id: string; dayStartGridProfit: number | null; dayStartGrids: number | null }[];
+    };
+    if (!snap.baseDate || snap.baseDate !== r.today) return out;
+    for (const b of snap.bots ?? [])
+      if (typeof b.dayStartGridProfit === 'number')
+        out.set(b.id, { profit: b.dayStartGridProfit, grids: b.dayStartGrids ?? null });
+  } catch {
+    // No snapshot yet: today starts when the app first sees it.
+  }
+  return out;
 }
 
 /** Android system notification (the WebView has no Notification API). Never pauses or resumes. */

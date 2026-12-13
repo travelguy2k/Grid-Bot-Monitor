@@ -78,6 +78,55 @@ export class PauseController {
     });
   }
 
+  /**
+   * Pionex-side conditional pause: Pionex pauses the bot once price reaches either level, even with
+   * the app closed. Levels are shown the right way up; coin-margined ones are turned over here.
+   * Dry-runs first with the same levels.
+   */
+  pauseAt(
+    bot: FuturesGridDetail,
+    opts: {
+      triggerUp: number | null;
+      triggerDown: number | null;
+      keepTakeProfit?: boolean;
+      keepStopLoss?: boolean;
+      pricePrecision?: number;
+    },
+  ): Promise<ControlResult> {
+    return this.guard.run(`pauseAt:${bot.id}`, async () => {
+      const price = this.d.price(bot.symbol);
+      const t = toContractTriggers(bot, opts);
+      const sent = { ...opts, triggerUp: t.triggerUp ?? null, triggerDown: t.triggerDown ?? null };
+      if (bot.coinMargined) sent.pricePrecision = 8;
+      try {
+        const check = await this.d.client.pauseCheck(bot.id, sent);
+        if (!check.ok)
+          return this.fail(
+            bot,
+            'set_pause_trigger',
+            price,
+            check.reason ?? 'Pionex says this pause trigger cannot be set right now.',
+          );
+        await this.d.client.pause(bot.id, sent);
+        this.log(bot, 'set_pause_trigger', price, 'ok', {
+          triggerUp: opts.triggerUp,
+          triggerDown: opts.triggerDown,
+          sentUp: sent.triggerUp,
+          sentDown: sent.triggerDown,
+          executor: 'pionex',
+        });
+        return {
+          ok: true,
+          confirmedPrice: price,
+          confirmedAt: this.d.clock.now(),
+          message: 'Pause trigger set in Pionex',
+        };
+      } catch (e) {
+        return this.fail(bot, 'set_pause_trigger', price, errorText(e), e);
+      }
+    });
+  }
+
   /** Immediate resume, or a Pionex-side conditional resume when levels are given. */
   resume(
     bot: FuturesGridDetail,

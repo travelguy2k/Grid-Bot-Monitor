@@ -14,6 +14,7 @@ import {
   type StochCondition,
 } from '@gridwatch/core';
 import { engine, type BotView, type StochTf } from '../engine/engine';
+import { pionexTriggerText } from '../ui/botStats';
 import { fmtPrice, fmtSigned } from '../ui/format';
 import { TipHeading } from '../ui/InfoTip';
 import { Segmented, Toggle } from '../ui/primitives';
@@ -658,6 +659,14 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
       <p className={`text-[13px] ${result.error ? 'text-down' : 'text-muted'}`} data-testid="plan-summary">
         {result.error ?? result.summary}
       </p>
+      {!result.error &&
+        result.draft?.price &&
+        priceExecutorFor(result.draft) === 'pionex' &&
+        pionexTriggerText(v, result.draft.price.up, result.draft.price.down) && (
+          <p className="text-[12px] text-faint" data-testid="pionex-units">
+            {pionexTriggerText(v, result.draft.price.up, result.draft.price.down)}
+          </p>
+        )}
     </div>
   );
   return { ui, result };

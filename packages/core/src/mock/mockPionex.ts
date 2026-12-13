@@ -43,6 +43,8 @@ interface MockBot {
   pausePrice: number | null;
   triggerResumeUp: number | null;
   triggerResumeDown: number | null;
+  triggerPauseUp: number | null;
+  triggerPauseDown: number | null;
   stopLossEnabled: boolean;
   stopProfitEnabled: boolean;
   pendingUntil: number | null;
@@ -323,6 +325,18 @@ export class MockPionex implements Transport {
       case '/api/v1/bot/orders/futuresGrid/pause':
         if (b.status !== 'running') throw new MockFail('BOT_INVALID_ARGUMENT', 'order not running', 200);
         if (fails()) throw new MockFail('BOT_INTERNAL_ERROR', 'Internal error', 200);
+        if (body.mode === 'conditional') {
+          const cur = this.sym(b.symbol).price;
+          const up = body.triggerPausePriceUp !== undefined ? Number(body.triggerPausePriceUp) : null;
+          const down = body.triggerPausePriceDown !== undefined ? Number(body.triggerPausePriceDown) : null;
+          if ((up !== null && !(up > cur)) || (down !== null && !(down > 0 && down < cur)))
+            throw new MockFail('BOT_INVALID_ARGUMENT', 'invalid trigger price', 200);
+          b.triggerPauseUp = up;
+          b.triggerPauseDown = down;
+          b.stopLossEnabled = body.stopLossEnabled !== false;
+          b.stopProfitEnabled = body.stopProfitEnabled !== false;
+          return { triggerPausePriceUp: body.triggerPausePriceUp ?? '', triggerPausePriceDown: body.triggerPausePriceDown ?? '' };
+        }
         b.status = 'pre_pause';
         b.stopLossEnabled = body.stopLossEnabled !== false;
         b.stopProfitEnabled = body.stopProfitEnabled !== false;
@@ -393,6 +407,18 @@ export class MockPionex implements Transport {
   private onPrice(symbol: string, price: number, ts: number): void {
     for (const b of this.bots) {
       if (b.symbol !== symbol) continue;
+      if (
+        b.status === 'running' &&
+        ((b.triggerPauseUp !== null && price >= b.triggerPauseUp) ||
+          (b.triggerPauseDown !== null && price <= b.triggerPauseDown))
+      ) {
+        b.triggerPauseUp = null;
+        b.triggerPauseDown = null;
+        b.status = 'pre_pause';
+        b.pendingTarget = 'paused';
+        b.pendingUntil = ts + 2_500;
+        continue;
+      }
       if (b.status === 'paused') {
         if (
           (b.triggerResumeUp !== null && price >= b.triggerResumeUp) ||
@@ -536,6 +562,8 @@ export class MockPionex implements Transport {
         pausePrice: b.pausePrice === null ? '' : fmt(b.pausePrice, p),
         triggerResumePriceUp: b.triggerResumeUp === null ? '' : fmt(b.triggerResumeUp, p),
         triggerResumePriceDown: b.triggerResumeDown === null ? '' : fmt(b.triggerResumeDown, p),
+        triggerPausePriceUp: b.triggerPauseUp === null ? '' : fmt(b.triggerPauseUp, p),
+        triggerPausePriceDown: b.triggerPauseDown === null ? '' : fmt(b.triggerPauseDown, p),
         stopLossEnabled: b.stopLossEnabled,
         stopProfitEnabled: b.stopProfitEnabled,
         gridProfit: b.gridProfit.toFixed(6),
@@ -619,6 +647,8 @@ export class MockPionex implements Transport {
       pausePrice: null,
       triggerResumeUp: null,
       triggerResumeDown: null,
+      triggerPauseUp: null,
+      triggerPauseDown: null,
       stopLossEnabled: true,
       stopProfitEnabled: true,
       pendingUntil: null,

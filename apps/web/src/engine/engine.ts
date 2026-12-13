@@ -36,6 +36,7 @@ import {
   type Transport,
 } from '@gridwatch/core';
 import { PauseLedger, type PauseRecord } from './pauseLedger';
+import { PauseHistory, type PauseEpisode } from './pauseHistory';
 import {
   EMPTY_STOCH_ALERT_STATE,
   checkStochAlert,
@@ -47,8 +48,10 @@ import { MockClock, MockPionex } from '@gridwatch/core/mock';
 import { webSigner, newId } from '../platform/crypto';
 import { db, kvGet, kvSet } from '../platform/db';
 import {
+  backgroundDayStart,
   forgetBackgroundKey,
   confirmIdentity,
+  deviceWord,
   isDesktop,
   isNative,
   loadSavedKey,
@@ -85,6 +88,8 @@ export interface ArmedPause {
   upLine: number | null;
   opts: { keepTakeProfit: boolean; keepStopLoss: boolean };
   armedAt: number;
+  /** 'pionex': a conditional pause Pionex watches, even with the app closed. 'device': watched here. */
+  executor: 'pionex' | 'device';
 }
 
 export interface BotView {
@@ -131,7 +136,7 @@ export interface Toast {
 }
 
 export type Sheet =
-  | { kind: 'pause'; botId: string }
+  | { kind: 'pause'; botId: string; line?: boolean }
   | { kind: 'quick_pause'; botId: string }
   | { kind: 'trigger'; botId: string }
   | { kind: 'resume'; botId: string }
@@ -165,10 +170,13 @@ export interface AppState {
   error: string | null;
   /** Onboarding was opened from Settings to replace the key: the old key stays until the new one is saved. */
   changingKey: boolean;
+  /** Pauses and how each worked out (this device only). */
+  pauseHistory: PauseEpisode[];
 }
 
 const initial: AppState = {
   changingKey: false,
+  pauseHistory: [],
   mode: 'none',
   phase: 'loading',
   bots: {},
@@ -212,6 +220,7 @@ export class Engine {
   private candles = new Map<string, Record<Timeframe, CandleBuilder>>();
   private livePrice = new Map<string, { price: number; ts: number }>();
   private ledger = new PauseLedger();
+  private pauseHistory = new PauseHistory();
   /** Stoch RSI alert state per market symbol. */
   private stochAlertState = new Map<string, StochAlertState>();
   private dedupe = new AlertDeduper();
@@ -338,6 +347,8 @@ export class Engine {
         };
       }
       this.store.set({ bots: views, order });
+      // Phone app: today's start figures from the background job, for days the app opens late.
+      this.bgDayStart = await backgroundDayStart();
       await this.loadSymbols();
       await this.poll();
       await this.restorePlans();
@@ -376,7 +387,7 @@ export class Engine {
     this.plansStore = (await kvGet<typeof this.plansStore>('plans')) ?? {};
     const dd = await kvGet<Record<string, number>>('dedupe');
     if (dd) this.dedupe.import(dd);
-    this.store.set({ audit, alerts, equityHistory });
+    this.store.set({ audit, alerts, equityHistory, pauseHistory: [...this.pauseHistory.list] });
   }
 
   private async loadDaily(botId: string, day: string): Promise<DailyStatsRow | null> {
@@ -529,15 +540,18 @@ export class Engine {
       if (!tr) this.crossers.set(id, (tr = new CrossingTracker(v.detail.grid)));
       const cx = tr.update(price, ts);
       if (cx) crossings[id] = cx;
+      if (v.detail.status === 'paused')
+        this.pauseHistory.watch(id, ts, cx && cx.direction === 'up' ? cx.toBlock - cx.fromBlock : 0);
       const ap = v.armedPause;
-      if (ap && v.detail.status === 'running' && !v.pending) {
+      if (ap && ap.executor === 'device' && v.detail.status === 'running' && !v.pending) {
         if ((ap.down !== null && price <= ap.down) || (ap.up !== null && price >= ap.up)) {
           const line = ap.down !== null && price <= ap.down ? ap.downLine : ap.upLine;
           this.patchBot(id, { armedPause: null });
           this.toast(`${short(sym)} crossed ${line?.toFixed(v.pricePrecision)}: pausing`, 'warn');
           void this.pause(id, ap.opts);
         }
-      } else if (ap && v.detail.status !== 'running') this.patchBot(id, { armedPause: null });
+      } else if (ap && ap.executor === 'device' && v.detail.status !== 'running')
+        this.patchBot(id, { armedPause: null });
       const plan = v.plan;
       if (plan?.priceWatcher) {
         plan.priceWatcher.onPrice(price, ts);
@@ -700,6 +714,17 @@ export class Engine {
         startOfDay(now, settings.dayBoundary, TZ),
       );
       today = r.row;
+      // Opened late in the day: start from what the background job saw near midnight, if it ran.
+      const base = this.bgDayStart.get(id);
+      if (today.partial && !prev.today && base && settings.dayBoundary === 'local') {
+        today = {
+          ...today,
+          gridProfitStart: base.profit,
+          gridsStart: base.grids ?? today.gridsStart,
+          partial: false,
+        };
+        this.bgDayStart.delete(id);
+      }
       if (r.closed) {
         void (async () => (await db()).put('daily', r.closed!))();
         this.patchBot(id, { yesterday: r.closed });
@@ -726,7 +751,25 @@ export class Engine {
       ['running', 'paused', 'canceled'].includes(detail.status)
     ) {
       const plan = this.plansStore[id];
-      if (was === 'paused' && detail.status === 'running' && plan) {
+      if (was === 'running' && prev.armedPause?.executor === 'pionex' && detail.status !== 'canceled') {
+        this.activity('pause', detail.symbol, 'Pionex pause trigger fired at the grid line');
+        this.raise(
+          'state_changed',
+          detail.symbol,
+          `${short(detail.symbol)} paused at the grid line`,
+          'Your pause-at-next-line trigger fired in Pionex.',
+        );
+        void this.addAudit({
+          id: newId(),
+          ts: now,
+          botId: id,
+          symbol: detail.symbol,
+          action: 'trigger_fired',
+          priceAtAction: this.livePrice.get(detail.symbol)?.price ?? null,
+          detail: { executor: 'pionex', kind: 'pause' },
+          result: 'ok',
+        });
+      } else if (was === 'paused' && detail.status === 'running' && plan) {
         this.activity('resume', detail.symbol, 'Pionex resume trigger fired, grid resumed');
         this.raise(
           'state_changed',
@@ -779,11 +822,39 @@ export class Engine {
     let pauseRecord = prev.pauseRecord;
     if ('grid' in detail) {
       const lp = this.livePrice.get(detail.symbol)?.price ?? mark;
+      const before = prev.pauseRecord;
       pauseRecord = { ...this.ledger.observe(id, detail.grid, detail.status, lp, now) };
+      this.trackPauseEpisode(id, detail, prev, before, pauseRecord, lp, now);
+    }
+    // Pionex-side pause trigger: Pionex's own record is the truth (set elsewhere, fired, or cancelled
+    // in the Pionex app). A trigger this app just set may not show in the first poll or two.
+    let armedPause = prev.armedPause;
+    if (detail.kind === 'futures_grid') {
+      const t = detail.pauseTriggers;
+      const has = !!t && (t.up !== null || t.down !== null);
+      if (has && (detail.status === 'running' || detail.status === 'pausing')) {
+        if (armedPause?.executor !== 'pionex')
+          armedPause = {
+            side: t!.up !== null && t!.down !== null ? 'either' : t!.up !== null ? 'sell' : 'buy',
+            up: t!.up,
+            down: t!.down,
+            upLine: t!.up,
+            downLine: t!.down,
+            opts: { keepTakeProfit: true, keepStopLoss: true },
+            armedAt: now,
+            executor: 'pionex',
+          };
+      } else if (
+        armedPause?.executor === 'pionex' &&
+        (detail.status === 'paused' || now - (this.pionexArmedAt.get(id) ?? 0) > 20_000)
+      ) {
+        armedPause = null;
+      }
     }
     this.patchBot(id, {
       detail,
       mark,
+      armedPause,
       // No trade feed for this market (e.g. coin-margined): show the mark price.
       ...(!this.livePrice.has(detail.symbol) && mark ? { price: mark } : {}),
       today,
@@ -795,6 +866,56 @@ export class Engine {
     });
   }
 
+  /** Pause history: opens an episode when a bot is paused, scores it when it resumes. */
+  private trackPauseEpisode(
+    id: string,
+    detail: BotDetail,
+    prev: BotView,
+    before: PauseRecord | null,
+    rec: PauseRecord,
+    price: number | null,
+    now: number,
+  ): void {
+    if (detail.kind !== 'futures_grid' && detail.kind !== 'spot_grid') return;
+    if (detail.status === 'paused' && rec.ref) {
+      if (!this.pauseHistory.open(id)) {
+        const coinPx = detail.kind === 'futures_grid' && detail.coinMargined ? (prev.mark ?? price) : 1;
+        const perGrid =
+          detail.gridProfit !== null && detail.completedGrids && detail.completedGrids > 0 && coinPx
+            ? (detail.gridProfit / detail.completedGrids) * coinPx
+            : null;
+        this.pauseHistory.start({
+          botId: id,
+          symbol: detail.symbol,
+          pausedAt: rec.ref.ts,
+          pausePrice: rec.ref.price,
+          pauseLine: rec.ref.line,
+          approx: rec.ref.approx,
+          perGridUsd: perGrid,
+        });
+        this.store.set({ pauseHistory: [...this.pauseHistory.list] });
+      }
+    } else if (detail.status === 'running' && prev.detail.status === 'paused' && before?.ref && price) {
+      const e = this.pauseHistory.finish(id, detail.grid, price, before.lots, now);
+      if (e?.payoff) {
+        const n = e.payoff.net;
+        const usd = e.perGridUsd !== null ? ` (about $${Math.abs(n * e.perGridUsd).toFixed(2)})` : '';
+        this.activity(
+          'info',
+          detail.symbol,
+          `Pause result: ${n >= 0 ? '+' : '-'}${Math.abs(n).toFixed(1)} grids${usd} versus never pausing`,
+        );
+      }
+      this.store.set({ pauseHistory: [...this.pauseHistory.list] });
+    } else if (detail.status === 'canceled' && this.pauseHistory.open(id)) {
+      this.pauseHistory.drop(id);
+      this.store.set({ pauseHistory: [...this.pauseHistory.list] });
+    }
+  }
+
+  /** When this app set a Pionex pause trigger, so a poll that doesn't show it yet isn't read as cancelled. */
+  private pionexArmedAt = new Map<string, number>();
+  private bgDayStart = new Map<string, { profit: number; grids: number | null }>();
   private lastWidgetWrite = 0;
 
   /** Native apps only: hand the home-screen widget a fresh snapshot (at most once a minute). */
@@ -1143,15 +1264,18 @@ export class Engine {
     return nextLines(v.detail.grid, v.price, 'gauge');
   }
 
-  /** Pause as soon as price crosses the next buy and/or sell line (watched while the app is open). */
-  armLinePause(
+  /**
+   * Pause as soon as price crosses the next buy and/or sell line. Sent to Pionex as a conditional
+   * pause, so it fires even with the app closed. If Pionex refuses it, the app watches instead.
+   */
+  async armLinePause(
     botId: string,
     side: ArmedPause['side'],
     opts: { keepTakeProfit: boolean; keepStopLoss: boolean },
-  ): boolean {
+  ): Promise<boolean> {
     const v = this.store.get().bots[botId];
     const n = this.pauseLinesFor(botId);
-    if (!v || !n) return false;
+    if (!v || !n || v.detail.kind !== 'futures_grid') return false;
     const armed: ArmedPause = {
       side,
       down: side === 'sell' ? null : n.down,
@@ -1160,9 +1284,9 @@ export class Engine {
       upLine: side === 'buy' ? null : n.upLine,
       opts,
       armedAt: Date.now(),
+      executor: 'device',
     };
     if (armed.down === null && armed.up === null) return false;
-    this.patchBot(botId, { armedPause: armed });
     const p = v.pricePrecision;
     const at = [
       armed.downLine !== null ? `buy line ${armed.downLine.toFixed(p)}` : null,
@@ -1170,12 +1294,39 @@ export class Engine {
     ]
       .filter(Boolean)
       .join(' or ');
-    this.toast(`${short(v.detail.symbol)} pauses at the ${at}. Keep the app open.`, 'warn', undefined, 5_000);
-    this.activity('pause', v.detail.symbol, `Armed: pause at the ${at}`);
+    let note = 'Pionex watches it, even with the app closed.';
+    if (this.controller) {
+      this.patchBot(botId, { armedPause: { ...armed, executor: 'pionex' } });
+      const r = await this.controller.pauseAt(v.detail, {
+        triggerUp: armed.up,
+        triggerDown: armed.down,
+        keepTakeProfit: opts.keepTakeProfit,
+        keepStopLoss: opts.keepStopLoss,
+        pricePrecision: p,
+      });
+      if (r.ok) {
+        armed.executor = 'pionex';
+        this.pionexArmedAt.set(botId, Date.now());
+      } else note = `Pionex refused the pause trigger (${r.message}), so this ${deviceWord()} watches it while the app is open.`;
+    } else note = 'Watched while the app is open.';
+    this.patchBot(botId, { armedPause: armed });
+    this.toast(`${short(v.detail.symbol)} pauses at the ${at}. ${note}`, 'warn', undefined, 6_000);
+    this.activity('pause', v.detail.symbol, `Armed: pause at the ${at} (${armed.executor === 'pionex' ? 'Pionex' : 'this device'})`);
     return true;
   }
 
+  /** Pionex's API can't cancel a conditional pause: that one is cancelled in the Pionex app. */
   cancelArmedPause(botId: string): void {
+    const v = this.store.get().bots[botId];
+    if (v?.armedPause?.executor === 'pionex') {
+      this.toast(
+        "Pionex's API can't cancel a pause trigger. Cancel it in the Pionex app (open the bot, then its pause settings); GridWatch updates within a few seconds.",
+        'warn',
+        undefined,
+        9_000,
+      );
+      return;
+    }
     this.patchBot(botId, { armedPause: null });
   }
 

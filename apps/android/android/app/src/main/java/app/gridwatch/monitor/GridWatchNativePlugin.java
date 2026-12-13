@@ -128,6 +128,16 @@ public class GridWatchNativePlugin extends Plugin {
         call.resolve();
     }
 
+    /** The widget snapshot, so the app can pick up the background job's start-of-day figures. */
+    @PluginMethod
+    public void readSnapshot(PluginCall call) {
+        WidgetSnapshot snap = WidgetSnapshot.load(getContext());
+        JSObject r = new JSObject();
+        r.put("json", snap.toJson());
+        r.put("today", WidgetSnapshot.localDate(System.currentTimeMillis()));
+        call.resolve(r);
+    }
+
     /** Local notification from the app (alerts only; nothing here pauses or resumes). */
     @PluginMethod
     public void showNotification(PluginCall call) {
