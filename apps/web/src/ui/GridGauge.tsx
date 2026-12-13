@@ -275,8 +275,8 @@ export function GridGauge(p: GridGaugeProps) {
   let stochArc: React.ReactNode = null;
   const three = !!p.stochArcsAll && !!p.stochArcTf;
   if (three) {
-    // Outer to inner: 1h, 5m, 15m (Benjamin's order).
-    const tfs = ['1h', '5m', '15m'] as const;
+    // Outer to inner: 1h, 15m, 5m (then MACD).
+    const tfs = ['1h', '15m', '5m'] as const;
     const gap = full ? 8 : 5;
     const r0 = R - (full ? 34 : 21);
     const sw = full ? 3 : 2;
@@ -355,7 +355,7 @@ export function GridGauge(p: GridGaugeProps) {
             e.stopPropagation();
             showTip(
               'Stoch RSI arcs',
-              'Three arcs, outer to inner: Stoch RSI %K on 1h (outer), 5m (middle) and 15m (inner), 0 at the left end to 100 at the right. The triangle sits at %K and points the way it is moving: right when rising, left when falling (a dot when flat). Greener toward 0 (oversold), redder toward 100 (overbought), glowing near the ends.',
+              'Three arcs, outer to inner: Stoch RSI %K on 1h (outer), 15m (middle) and 5m (inner), 0 at the left end to 100 at the right. The triangle sits at %K and points the way it is moving: right when rising, left when falling (a dot when flat). Greener toward 0 (oversold), redder toward 100 (overbought), glowing near the ends.',
             );
           }}
         >
