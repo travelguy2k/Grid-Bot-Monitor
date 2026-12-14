@@ -5,6 +5,9 @@ name: Mac app
 # Releases build it too (release.yml).
 on:
   workflow_dispatch:
+  # Test builds: push a branch named mac-test/<anything>. Builds an artifact only; publishes nothing.
+  push:
+    branches: ['mac-test/**']
 
 permissions:
   contents: read
