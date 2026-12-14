@@ -25,7 +25,9 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 
 function TabBar() {
   const tab = useStore(engine.store, (s) => s.tab);
-  const unread = useStore(engine.store, (s) => s.alerts.filter((a) => Date.now() - a.ts < 3_600_000).length);
+  const unread = useStore(engine.store, (s) =>
+    s.tab === 'alerts' ? 0 : s.alerts.filter((a) => a.ts > s.alertsSeenAt).length,
+  );
   return (
     <nav
       className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/90 backdrop-blur-md"
@@ -57,7 +59,7 @@ function TabBar() {
             {t.id === 'alerts' && unread > 0 && (
               <span
                 className="absolute top-2 right-[calc(50%-18px)] h-2 w-2 rounded-full bg-down"
-                aria-label={`${unread} recent alerts`}
+                aria-label={`${unread} new alerts`}
               />
             )}
           </button>

@@ -1,5 +1,6 @@
 import { engine, short } from '../engine/engine';
 import { useStore } from '../engine/store';
+import { playChime } from '../ui/chime';
 import { fmtDateTime } from '../ui/format';
 import type { StochAlertRule } from '@gridwatch/core';
 import { TipHeading } from '../ui/InfoTip';
@@ -229,6 +230,15 @@ export function Alerts() {
             }
             if (x && perm !== 'granted') setPerm(await askNotifyPermission());
             void engine.updateSettings({ notifications: x });
+          }}
+        />
+        <Toggle
+          checked={settings.alertSound}
+          label="Sound while the app is open"
+          hint="A short chime and a banner for each alert while GridWatch is on screen. In the background, the notification uses your phone's notification sound."
+          onChange={(alertSound) => {
+            void engine.updateSettings({ alertSound });
+            if (alertSound) playChime(false);
           }}
         />
         <p className="mt-1 text-[12px] text-faint">

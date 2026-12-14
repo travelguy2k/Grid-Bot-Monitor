@@ -76,6 +76,8 @@ export interface Settings {
   pushEnabled: boolean;
   pushUrl: string;
   notifications: boolean;
+  /** Play a short chime for each alert while the app is on screen. */
+  alertSound: boolean;
   /** Stoch RSI overbought / oversold alerts (alerts only, never pause or resume). */
   stochAlert: StochAlertRule;
 }
@@ -133,5 +135,6 @@ export const DEFAULT_SETTINGS: Settings = {
   pushEnabled: false,
   pushUrl: '',
   notifications: false,
+  alertSound: true,
   stochAlert: { ...DEFAULT_STOCH_ALERT },
 };

@@ -65,6 +65,7 @@ import { relayTransport } from '../platform/transport';
 import { dataCheckText, recordingTransport } from './dataCheck';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
+import { playChime } from '../ui/chime';
 
 export type Tab = 'overview' | 'bots' | 'history' | 'alerts' | 'settings';
 export type StochTf = '5m' | '15m' | '1h';
@@ -170,12 +171,15 @@ export interface AppState {
   error: string | null;
   /** Onboarding was opened from Settings to replace the key: the old key stays until the new one is saved. */
   changingKey: boolean;
+  /** Alerts up to this time have been seen (the Alerts tab was open): the tab's red dot counts newer ones. */
+  alertsSeenAt: number;
   /** Pauses and how each worked out (this device only). */
   pauseHistory: PauseEpisode[];
 }
 
 const initial: AppState = {
   changingKey: false,
+  alertsSeenAt: Number(globalThis.localStorage?.getItem('gw.alertsSeenAt') ?? 0) || 0,
   pauseHistory: [],
   mode: 'none',
   phase: 'loading',
@@ -1613,7 +1617,20 @@ export class Engine {
   }
 
   setTab(tab: Tab): void {
+    const was = this.store.get().tab;
     this.store.set({ tab, sheet: null });
+    // Opening or leaving Alerts marks everything there as seen, which clears the red dot.
+    if (tab === 'alerts' || was === 'alerts') this.markAlertsSeen();
+  }
+
+  markAlertsSeen(): void {
+    const now = Date.now();
+    this.store.set({ alertsSeenAt: now });
+    try {
+      localStorage.setItem('gw.alertsSeenAt', String(now));
+    } catch {
+      // Not stored: the dot comes back after a restart, nothing worse.
+    }
   }
 
   open(sheet: Sheet | null): void {
@@ -1643,7 +1660,15 @@ export class Engine {
     this.store.set((s) => ({ alerts: [rec, ...s.alerts].slice(0, 1_000) }));
     void (async () => (await db()).put('alerts', rec))();
     this.activity('alert', symbol, title);
-    if (!this.store.get().settings.notifications || document.visibilityState === 'visible') return;
+    const st = this.store.get();
+    if (document.visibilityState === 'visible') {
+      // On screen: a chime and a toast instead of a system notification.
+      if (st.settings.alertSound) playChime(type === 'liquidation_distance' || type === 'control_failed');
+      if (st.tab === 'alerts') this.markAlertsSeen();
+      else if (!st.toast) this.toast(title, 'warn', undefined, 6_000);
+      return;
+    }
+    if (!st.settings.notifications) return;
     if (isNative()) {
       nativeNotify(title, body, `${type}:${symbol ?? ''}`).catch(() => undefined);
     } else if ('Notification' in window && Notification.permission === 'granted') {

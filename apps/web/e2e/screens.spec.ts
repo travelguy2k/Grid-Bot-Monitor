@@ -149,3 +149,18 @@ test('card: hold Next line to arm a pause at the next grid line', async ({ page 
   await expect(page.getByTestId('next-line-XRP')).toContainText('↓');
   await expect(page.getByTestId('next-line-XRP')).toContainText('↑');
 });
+
+test('alerts: the red dot clears once the Alerts tab has been opened', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  // A Pionex pause trigger that fires raises an alert.
+  await hold(page, 'next-line-XRP');
+  await expect(page.getByTestId('next-line-XRP')).toContainText('Armed');
+  await page.getByRole('button', { name: 'XRP spike +3%' }).click();
+  const dot = page.locator('[data-testid="tab-alerts"] [aria-label$="new alerts"]');
+  await expect(dot).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('tab-alerts').click();
+  await expect(dot).toHaveCount(0);
+  await page.getByTestId('tab-overview').click();
+  await expect(dot).toHaveCount(0);
+});
