@@ -52,16 +52,34 @@ function StochMeters(p: { stoch: Partial<Record<Tf, StochRsiReading | null>>; on
               <div className="absolute inset-y-0 left-0 w-[15%] rounded-l-full bg-up/25" />
               <div className="absolute inset-y-0 right-0 w-[15%] rounded-r-full bg-down/25" />
               {k !== null && (
-                <div
-                  className={`absolute top-1/2 h-[12px] w-[12px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface${stochExtreme(k, glowLevel) ? ' stoch-glow' : ''}`}
-                  style={
-                    {
-                      left: `${k}%`,
-                      background: color === 'var(--text-muted)' ? 'var(--text)' : color,
-                      '--glow': color,
-                    } as React.CSSProperties
-                  }
-                />
+                // Like the gauge arcs: a triangle pointing the way %K is moving (right = rising), a dot when flat.
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="-8 -8 16 16"
+                  className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-visible${stochExtreme(k, glowLevel) ? ' stoch-glow' : ''}`}
+                  style={{ left: `${k}%`, '--glow': color } as React.CSSProperties}
+                  data-testid={`paused-stoch-marker-${tf}`}
+                  data-dir={r?.kDirection ?? 'flat'}
+                  aria-hidden
+                >
+                  {r?.kDirection === 'up' || r?.kDirection === 'down' ? (
+                    <polygon
+                      points={r.kDirection === 'up' ? '7,0 -5,-6.5 -5,6.5' : '-7,0 5,-6.5 5,6.5'}
+                      fill={color === 'var(--text-muted)' ? 'var(--text)' : color}
+                      stroke="var(--surface)"
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                    />
+                  ) : (
+                    <circle
+                      r="5"
+                      fill={color === 'var(--text-muted)' ? 'var(--text)' : color}
+                      stroke="var(--surface)"
+                      strokeWidth="2"
+                    />
+                  )}
+                </svg>
               )}
             </div>
             <span

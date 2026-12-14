@@ -93,6 +93,7 @@ handle('hasCredentials', async () => {
 
 handle('clearCredentials', async () => {
   await rm(credFile(), { force: true });
+  await rm(widgetFile(), { force: true });
 });
 
 handle('confirmIdentity', async ({ reason }: { reason?: string }) => {
@@ -120,8 +121,19 @@ handle('openNotificationSettings', async () => {
   await shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension');
 });
 
-// Android-only features (home-screen widget, background job): nothing to do on the Mac.
-handle('writeSnapshot', async () => undefined);
+// The desktop widget (apps/desktop/widget) reads this file: prices, grids and profit today, no key.
+// The widget is sandboxed and may only read this one folder (see its entitlements).
+const widgetFile = () => path.join(app.getPath('userData'), 'widget.json');
+handle('writeSnapshot', async ({ json }: { json?: string }) => {
+  if (typeof json !== 'string' || json.length > 200_000) return;
+  try {
+    JSON.parse(json);
+  } catch {
+    return;
+  }
+  await writeFile(widgetFile(), json, { mode: 0o644 });
+});
+// Android-only: the background job.
 handle('refreshNow', async () => undefined);
 handle('appVersion', async () => ({ version: app.getVersion() }));
 
@@ -143,7 +155,7 @@ function createWindow(): void {
     minWidth: 380,
     minHeight: 600,
     title: 'GridWatch',
-    backgroundColor: '#0b0d12',
+    backgroundColor: '#000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

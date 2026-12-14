@@ -59,6 +59,12 @@ test('pause sheet, quick pause with undo-able toast, then resume', async ({ page
   await expect(page.getByTestId('toast')).toContainText('Quick paused XRP', { timeout: 15_000 });
   await expect(page.getByTestId('paused-panel')).toBeVisible();
   await expect(page.getByTestId('bot-card-XRP').getByTestId('paused-counter')).toBeVisible();
+  await expect(page.getByTestId('bot-card-XRP').getByTestId('paused-stoch-marker-5m')).toHaveAttribute(
+    'data-dir',
+    /up|down|flat/,
+    { timeout: 15_000 },
+  );
+  await page.getByTestId('bot-card-XRP').getByTestId('paused-stoch').screenshot({ path: `${OUT}/paused-stoch-390.png` });
   await page.screenshot({ path: `${OUT}/quick-paused-390.png` });
 
   await page.getByTestId('resume-XRP').click();

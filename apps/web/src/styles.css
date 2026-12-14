@@ -3,10 +3,10 @@
 /* Design tokens. Mirrored in Swift and Kotlin later. */
 :root,
 [data-theme='dark'] {
-  --bg: #0b0d12;
-  --surface: #12151c;
-  --surface-2: #181c25;
-  --border: rgba(255, 255, 255, 0.07);
+  --bg: #000000;
+  --surface: #0a0b0e;
+  --surface-2: #121419;
+  --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.12);
   --text: #e6e8ee;
   --text-muted: #8a90a2;
