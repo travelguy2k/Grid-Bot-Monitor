@@ -20,7 +20,8 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { isAllowedUrl } from '@gridwatch/core';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -94,6 +95,7 @@ handle('hasCredentials', async () => {
 handle('clearCredentials', async () => {
   await rm(credFile(), { force: true });
   await rm(widgetFile(), { force: true });
+  await rm(widgetContainerFile(), { force: true });
 });
 
 handle('confirmIdentity', async ({ reason }: { reason?: string }) => {
@@ -124,6 +126,22 @@ handle('openNotificationSettings', async () => {
 // The desktop widget (apps/desktop/widget) reads this file: prices, grids and profit today, no key.
 // The widget is sandboxed and may only read this one folder (see its entitlements).
 const widgetFile = () => path.join(app.getPath('userData'), 'widget.json');
+/**
+ * The widget's own sandbox folder. macOS makes it the first time the widget runs; an ad hoc signed
+ * widget reads it without any special permission, so this is the copy the widget reads first.
+ */
+const WIDGET_CONTAINER = path.join(os.homedir(), 'Library/Containers/app.gridwatch.desktop.widget/Data');
+const widgetContainerFile = () => path.join(WIDGET_CONTAINER, 'Library/Application Support/GridWatch/widget.json');
+async function writeWidgetContainer(json: string): Promise<void> {
+  if (process.platform !== 'darwin') return;
+  try {
+    await access(WIDGET_CONTAINER); // never create the container ourselves: macOS owns it
+    await mkdir(path.dirname(widgetContainerFile()), { recursive: true });
+    await writeFile(widgetContainerFile(), json, { mode: 0o644 });
+  } catch {
+    // no widget added yet
+  }
+}
 handle('writeSnapshot', async ({ json }: { json?: string }) => {
   if (typeof json !== 'string' || json.length > 200_000) return;
   try {
@@ -132,6 +150,7 @@ handle('writeSnapshot', async ({ json }: { json?: string }) => {
     return;
   }
   await writeFile(widgetFile(), json, { mode: 0o644 });
+  await writeWidgetContainer(json);
 });
 // Android-only: the background job.
 handle('refreshNow', async () => undefined);

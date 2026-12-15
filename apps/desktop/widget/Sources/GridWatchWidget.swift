@@ -41,17 +41,41 @@ struct Snap: Decodable {
 }
 
 enum SnapStore {
-    /// The real home folder: inside the sandbox NSHomeDirectory() is the widget's own container.
-    static var file: URL {
-        let home = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
-        return URL(fileURLWithPath: home)
-            .appendingPathComponent("Library/Application Support/GridWatch/widget.json")
+    static let rel = "Library/Application Support/GridWatch/widget.json"
+
+    /// Where the Mac app writes: first the widget's own sandbox folder (NSHomeDirectory() is the
+    /// widget's container here), then the app's own folder in the real home.
+    static var files: [URL] {
+        let real = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) }
+        var out = [URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(rel)]
+        if let real { out.append(URL(fileURLWithPath: real).appendingPathComponent(rel)) }
+        return out
     }
 
-    static func load() -> Snap? {
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        return try? JSONDecoder().decode(Snap.self, from: data)
+    /// The newest readable snapshot, or why there is none (shown small on the widget).
+    static func load() -> (Snap?, String?) {
+        var problem: String? = nil
+        var best: Snap? = nil
+        for f in files {
+            guard FileManager.default.fileExists(atPath: f.path) else { continue }
+            do {
+                let data = try Data(contentsOf: f)
+                let s = try JSONDecoder().decode(Snap.self, from: data)
+                if best == nil || (s.ts ?? 0) > (best?.ts ?? 0) { best = s }
+            } catch let e as DecodingError {
+                problem = "Data unreadable (\(String(describing: e).prefix(60)))"
+            } catch {
+                problem = "No access to GridWatch data"
+            }
+        }
+        if best != nil { return (best, nil) }
+        return (nil, problem)
     }
+}
+
+/// Int from a Double without ever trapping (NaN, infinity or huge values give nil).
+func safeInt(_ d: Double) -> Int? {
+    d.isFinite && abs(d) < 1e9 ? Int(d) : nil
 }
 
 // MARK: - Grid maths (same as the app's grid/levels.ts and the Android widget)
@@ -72,26 +96,26 @@ func gridCoordinate(_ g: GridInfo, _ price: Double) -> Double {
 
 /// Lines crossed since the pause: + up (sells waiting), − down (buys waiting).
 func linesSincePause(_ b: BotSnap) -> Int? {
-    guard b.paused, let g = b.grid, let ref = b.pauseLine, let p = b.price else { return nil }
+    guard b.paused, let g = b.grid, let ref = b.pauseLine, let p = b.price, g.rows > 0 else { return nil }
     let c = gridCoordinate(g, p)
-    let r = Int(ref.rounded())
-    let up = max(0, Int(floor(c - Double(r) + 1e-9)))
-    let down = max(0, Int(floor(Double(r) - c + 1e-9)))
-    let sells = min(up, g.rows - r)
-    let buys = min(down, r)
+    guard let r = safeInt(ref.rounded()), r >= 0, r <= g.rows,
+          let upRaw = safeInt(floor(c - Double(r) + 1e-9)),
+          let downRaw = safeInt(floor(Double(r) - c + 1e-9)) else { return nil }
+    let sells = min(max(0, upRaw), g.rows - r)
+    let buys = min(max(0, downRaw), r)
     return sells > 0 ? sells : -buys
 }
 
 // MARK: - Formatting
 
 func fmtPrice(_ p: Double?, _ precision: Int?) -> String {
-    guard let p else { return "—" }
+    guard let p, p.isFinite else { return "—" }
     if p >= 10_000 { return String(format: "%.0f", p) }
     return String(format: "%.\(min(8, max(0, precision ?? 4)))f", p)
 }
 
 func fmtSigned(_ n: Double?) -> String {
-    guard let n else { return "—" }
+    guard let n, n.isFinite else { return "—" }
     return (n >= 0 ? "+" : "−") + String(format: "%.2f", abs(n))
 }
 
@@ -104,18 +128,24 @@ let warnColor = Color(red: 0.96, green: 0.65, blue: 0.14)
 struct Entry: TimelineEntry {
     let date: Date
     let snap: Snap?
+    var problem: String? = nil
+}
+
+func makeEntry() -> Entry {
+    let (snap, problem) = SnapStore.load()
+    return Entry(date: Date(), snap: snap, problem: problem)
 }
 
 struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> Entry { Entry(date: Date(), snap: nil) }
 
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
-        completion(Entry(date: Date(), snap: SnapStore.load()))
+        completion(makeEntry())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         let now = Date()
-        let entry = Entry(date: now, snap: SnapStore.load())
+        let entry = makeEntry()
         completion(Timeline(entries: [entry], policy: .after(now.addingTimeInterval(5 * 60))))
     }
 }
@@ -151,7 +181,7 @@ struct PausedBox: View {
                 .font(.system(size: 30, weight: .bold).monospacedDigit())
                 .foregroundStyle(n > 0 ? downColor : n < 0 ? upColor : .primary)
             Text("GRID LINES CROSSED").font(.system(size: 8, weight: .medium)).foregroundStyle(.secondary)
-            Text(n > 0 ? "Resume now ≈ \(n * (n + 1) / 2) grids" : n < 0 ? "\(-n) buys waiting" : "Within one grid")
+            Text(n > 0 ? "Resume now ≈ \(min(n, 1000) * (min(n, 1000) + 1) / 2) grids" : n < 0 ? "\(-n) buys waiting" : "Within one grid")
                 .font(.system(size: 9)).foregroundStyle(.secondary)
         }
     }
@@ -159,8 +189,11 @@ struct PausedBox: View {
 
 struct Updated: View {
     let snap: Snap?
+    var problem: String? = nil
     var body: some View {
-        if let ts = snap?.ts {
+        if let problem {
+            Text(problem).font(.system(size: 9)).foregroundStyle(warnColor).lineLimit(2)
+        } else if let ts = snap?.ts, ts.isFinite {
             let d = Date(timeIntervalSince1970: ts / 1000)
             let stale = Date().timeIntervalSince(d) > 15 * 60
             Text(stale ? "Updated \(d, style: .relative) ago" : "Updated \(d, style: .time)")
@@ -174,6 +207,7 @@ struct Updated: View {
 
 struct SmallView: View {
     let snap: Snap?
+    var problem: String? = nil
     var body: some View {
         let bots = snap?.bots ?? []
         let main = bots.first(where: { $0.status == "running" }) ?? bots.first
@@ -192,7 +226,7 @@ struct SmallView: View {
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
                     HStack(alignment: .firstTextBaseline) {
-                        Text(b.gridsToday.map { String(Int($0)) } ?? "—")
+                        Text(b.gridsToday.flatMap { safeInt($0) }.map { String($0) } ?? "—")
                             .font(.system(size: 17, weight: .semibold).monospacedDigit())
                         Text("grids today").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
@@ -204,13 +238,14 @@ struct SmallView: View {
                 Text("GridWatch").font(.system(size: 13, weight: .semibold))
             }
             Spacer(minLength: 0)
-            Updated(snap: snap)
+            Updated(snap: snap, problem: problem)
         }
     }
 }
 
 struct MediumView: View {
     let snap: Snap?
+    var problem: String? = nil
     var body: some View {
         let bots = snap?.bots?.filter { $0.status != "canceled" } ?? []
         let paused = bots.first(where: { $0.paused && $0.pauseLine != nil })
@@ -229,7 +264,7 @@ struct MediumView: View {
                 ForEach(bots.prefix(3)) { BotRow(bot: $0) }
                 if bots.isEmpty { Text("No bots yet. Open GridWatch.").font(.system(size: 11)).foregroundStyle(.secondary) }
                 Spacer(minLength: 0)
-                Updated(snap: snap)
+                Updated(snap: snap, problem: problem)
             }
             if let p = paused {
                 PausedBox(bot: p).frame(width: 110)
@@ -243,7 +278,11 @@ struct WidgetView: View {
     let entry: Entry
     var body: some View {
         Group {
-            if family == .systemSmall { SmallView(snap: entry.snap) } else { MediumView(snap: entry.snap) }
+            if family == .systemSmall {
+                SmallView(snap: entry.snap, problem: entry.problem)
+            } else {
+                MediumView(snap: entry.snap, problem: entry.problem)
+            }
         }
         .containerBackground(.fill.tertiary, for: .widget)
     }
