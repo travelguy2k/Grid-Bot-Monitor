@@ -43,7 +43,7 @@ public final class BotAlertWatcher {
         if (price < b.lower) return "out_low";
         if (price > b.upper) return "out_high";
         if (nearLines <= 0) return "in";
-        double c = GaugeRenderer.coord(b, price);
+        double c = GridMath.coord(b, price);
         if (c <= nearLines) return "near_low";
         if (b.rows - c <= nearLines) return "near_high";
         return "in";
@@ -62,19 +62,19 @@ public final class BotAlertWatcher {
     }
 
     static String[] describeEdge(String name, String zone, WidgetSnapshot.Bot b, double price) {
-        double c = Math.max(0, GaugeRenderer.coord(b, price));
-        String p = GaugeRenderer.fmt4(price);
+        double c = Math.max(0, GridMath.coord(b, price));
+        String p = GridMath.fmt4(price);
         switch (zone) {
             case "near_low":
                 return new String[] {name + " near bottom of grid", "Price " + p + ", "
-                    + String.format(Locale.US, "%.1f", c) + " lines above the lowest line " + GaugeRenderer.fmt4(b.lower) + "."};
+                    + String.format(Locale.US, "%.1f", c) + " lines above the lowest line " + GridMath.fmt4(b.lower) + "."};
             case "near_high":
                 return new String[] {name + " near top of grid", "Price " + p + ", "
-                    + String.format(Locale.US, "%.1f", b.rows - c) + " lines below the highest line " + GaugeRenderer.fmt4(b.upper) + "."};
+                    + String.format(Locale.US, "%.1f", b.rows - c) + " lines below the highest line " + GridMath.fmt4(b.upper) + "."};
             case "out_low":
-                return new String[] {name + " below grid range", "Price " + p + " is under " + GaugeRenderer.fmt4(b.lower) + ". The bot has stopped trading."};
+                return new String[] {name + " below grid range", "Price " + p + " is under " + GridMath.fmt4(b.lower) + ". The bot has stopped trading."};
             default:
-                return new String[] {name + " above grid range", "Price " + p + " is over " + GaugeRenderer.fmt4(b.upper) + ". The bot has stopped trading."};
+                return new String[] {name + " above grid range", "Price " + p + " is over " + GridMath.fmt4(b.upper) + ". The bot has stopped trading."};
         }
     }
 

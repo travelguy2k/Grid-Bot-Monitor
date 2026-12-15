@@ -51,9 +51,7 @@ public final class GaugeRenderer {
 
     /** Grid coordinate of a price for this bot (0 = lower, rows = upper). */
     static double coord(WidgetSnapshot.Bot b, double price) {
-        boolean inv = "inverse".equals(b.gridMode);
-        boolean geo = "geometric".equals(b.gridMode);
-        return inv ? invCoordinate(b.lower, b.upper, b.rows, price) : coordinate(b.lower, b.upper, b.rows, geo, price);
+        return GridMath.coord(b, price);
     }
 
     static double lvl(WidgetSnapshot.Bot b, boolean geo, boolean inv, int i) {
@@ -65,17 +63,9 @@ public final class GaugeRenderer {
         return lower + i * (upper - lower) / rows;
     }
 
-    /** Four digits, decimal point by size: 2.345 · .6543 · 12.76 · 1234 (same as fmt4 in the app). */
+    /** Four digits, decimal point by size (same as fmt4 in the app). */
     static String fmt4(double n) {
-        double a = Math.abs(n);
-        String s;
-        if (a >= 1000) s = String.valueOf(Math.round(a));
-        else {
-            int d = a >= 100 ? 1 : a >= 10 ? 2 : a >= 1 ? 3 : 4;
-            s = String.format(Locale.US, "%." + d + "f", a);
-        }
-        if (s.startsWith("0.")) s = s.substring(1);
-        return (n < 0 ? "−" : "") + s;
+        return GridMath.fmt4(n);
     }
 
     static String fmtPrice(double p, int precision) {
