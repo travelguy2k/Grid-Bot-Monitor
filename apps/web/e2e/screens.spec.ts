@@ -64,7 +64,10 @@ test('pause sheet, quick pause with undo-able toast, then resume', async ({ page
     /up|down|flat/,
     { timeout: 15_000 },
   );
-  await page.getByTestId('bot-card-XRP').getByTestId('paused-stoch').screenshot({ path: `${OUT}/paused-stoch-390.png` });
+  await page
+    .getByTestId('bot-card-XRP')
+    .getByTestId('paused-stoch')
+    .screenshot({ path: `${OUT}/paused-stoch-390.png` });
   await page.screenshot({ path: `${OUT}/quick-paused-390.png` });
 
   await page.getByTestId('resume-XRP').click();
@@ -128,7 +131,10 @@ test('pause at next grid line, then resume at next grid line', async ({ page }) 
   await hold(page, 'resume-next-line');
   // Pionex holds the trigger, or (the demo spike still running) it has already fired and resumed.
   await expect(
-    page.getByTestId('paused-panel').filter({ hasText: 'Pionex is watching' }).or(page.getByTestId('pause-XRP')),
+    page
+      .getByTestId('paused-panel')
+      .filter({ hasText: 'Pionex is watching' })
+      .or(page.getByTestId('pause-XRP')),
   ).toBeVisible({ timeout: 15_000 });
   // The pause is in History → Pauses.
   await page.getByTestId('tab-history').click();
@@ -143,7 +149,10 @@ test('card: hold Next line to arm a pause at the next grid line', async ({ page 
   await expect(page.getByTestId('next-line-XRP')).toContainText('Next line');
   await page.getByTestId('bot-card-XRP').getByTestId('control-row').scrollIntoViewIfNeeded();
   await page.mouse.wheel(0, 200);
-  await page.getByTestId('bot-card-XRP').getByTestId('control-row').screenshot({ path: `${OUT}/control-row-390.png` });
+  await page
+    .getByTestId('bot-card-XRP')
+    .getByTestId('control-row')
+    .screenshot({ path: `${OUT}/control-row-390.png` });
   await hold(page, 'next-line-XRP');
   await expect(page.getByTestId('next-line-XRP')).toContainText('Armed');
   await expect(page.getByTestId('next-line-XRP')).toContainText('↓');
@@ -163,4 +172,17 @@ test('alerts: the red dot clears once the Alerts tab has been opened', async ({ 
   await expect(dot).toHaveCount(0);
   await page.getByTestId('tab-overview').click();
   await expect(dot).toHaveCount(0);
+});
+
+test('alerts: watch card sets the near-edge distance and shows Huawei steps', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  await page.getByTestId('tab-alerts').click();
+  const card = page.getByTestId('watch-alert-card');
+  await expect(card).toContainText('2 lines');
+  await card.getByRole('button', { name: 'Near grid edge up 1' }).click();
+  await expect(card).toContainText('3 lines');
+  await card.getByRole('button', { name: /Set up a Huawei watch/ }).click();
+  await expect(page.getByTestId('huawei-steps')).toContainText('Huawei Health');
+  await card.screenshot({ path: 'e2e/screenshots/watch-alert-card.png' });
 });

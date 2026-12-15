@@ -40,6 +40,10 @@ import { PauseHistory, type PauseEpisode } from './pauseHistory';
 import {
   EMPTY_STOCH_ALERT_STATE,
   checkStochAlert,
+  describeEdge,
+  edgeAlertDue,
+  edgeZone,
+  type EdgeZone,
   describeStochAlert,
   type StochAlertReadings,
   type StochAlertState,
@@ -66,6 +70,7 @@ import { dataCheckText, recordingTransport } from './dataCheck';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { Store } from './store';
 import { playChime } from '../ui/chime';
+import { fmt4 } from '../ui/format';
 
 export type Tab = 'overview' | 'bots' | 'history' | 'alerts' | 'settings';
 export type StochTf = '5m' | '15m' | '1h';
@@ -227,6 +232,8 @@ export class Engine {
   private pauseHistory = new PauseHistory();
   /** Stoch RSI alert state per market symbol. */
   private stochAlertState = new Map<string, StochAlertState>();
+  /** Grid edge zone per bot, so "near the edge" alerts fire once per approach. */
+  private edgeState = new Map<string, EdgeZone>();
   private dedupe = new AlertDeduper();
   private lastWatchedAt = Date.now();
   private plansStore: Record<string, { plan: ResumePlan; pausedAt: number }> = {};
@@ -814,6 +821,16 @@ export class Engine {
     }
     if ('grid' in detail) {
       const p = this.livePrice.get(detail.symbol)?.price;
+      // Near the edge: once per approach (the phone's background check does the same with the app closed).
+      if (p && detail.status === 'running') {
+        const zone = edgeZone(detail.grid, p, settings.botAlerts.nearEdgeLines);
+        const prevZone = this.edgeState.get(id) ?? null;
+        this.edgeState.set(id, zone);
+        if ((zone === 'near_low' || zone === 'near_high') && edgeAlertDue(prevZone, zone)) {
+          const msg = describeEdge(short(detail.symbol), zone, detail.grid, p, fmt4);
+          this.raise('near_edge', detail.symbol, msg.title, msg.body, zone);
+        }
+      } else this.edgeState.delete(id);
       if (p && detail.status === 'running' && (p > detail.grid.upper || p < detail.grid.lower)) {
         this.raise(
           'out_of_range',
@@ -957,6 +974,10 @@ export class Engine {
       equity: s.equityNow,
       todayPnl: s.equityNow !== null && s.equityDayStart !== null ? s.equityNow - s.equityDayStart : null,
       bots,
+      botAlerts: {
+        enabled: s.settings.notifications,
+        nearEdgeLines: s.settings.botAlerts.nearEdgeLines,
+      },
       stochAlert: {
         ...s.settings.stochAlert,
         enabled: s.settings.stochAlert.enabled && s.settings.notifications,
@@ -1311,11 +1332,16 @@ export class Engine {
       if (r.ok) {
         armed.executor = 'pionex';
         this.pionexArmedAt.set(botId, Date.now());
-      } else note = `Pionex refused the pause trigger (${r.message}), so this ${deviceWord()} watches it while the app is open.`;
+      } else
+        note = `Pionex refused the pause trigger (${r.message}), so this ${deviceWord()} watches it while the app is open.`;
     } else note = 'Watched while the app is open.';
     this.patchBot(botId, { armedPause: armed });
     this.toast(`${short(v.detail.symbol)} pauses at the ${at}. ${note}`, 'warn', undefined, 6_000);
-    this.activity('pause', v.detail.symbol, `Armed: pause at the ${at} (${armed.executor === 'pionex' ? 'Pionex' : 'this device'})`);
+    this.activity(
+      'pause',
+      v.detail.symbol,
+      `Armed: pause at the ${at} (${armed.executor === 'pionex' ? 'Pionex' : 'this device'})`,
+    );
     return true;
   }
 
@@ -1337,7 +1363,8 @@ export class Engine {
   /** Resume through a Pionex-side trigger at the grid lines just below and above the price. */
   async resumeAtNextLine(botId: string): Promise<{ ok: boolean; message: string }> {
     const v = this.store.get().bots[botId];
-    if (!v || v.detail.kind !== 'futures_grid' || !v.price) return { ok: false, message: 'No live price yet.' };
+    if (!v || v.detail.kind !== 'futures_grid' || !v.price)
+      return { ok: false, message: 'No live price yet.' };
     const n = nextLines(v.detail.grid, v.price, 'adjacent');
     if (n.up === null && n.down === null) return { ok: false, message: 'Price is outside the grid.' };
     const plan = this.basePlan(
@@ -1578,7 +1605,12 @@ export class Engine {
   /** Open the key form to replace the API key. Settings stay; the old key is kept until the new one is saved. */
   changeKey(): void {
     this.stop();
-    this.store.set({ ...initial, settings: this.store.get().settings, phase: 'onboarding', changingKey: true });
+    this.store.set({
+      ...initial,
+      settings: this.store.get().settings,
+      phase: 'onboarding',
+      changingKey: true,
+    });
   }
 
   /** Back out of changing the key: reconnect with the saved one. */
@@ -1662,10 +1694,13 @@ export class Engine {
     this.activity('alert', symbol, title);
     const st = this.store.get();
     if (document.visibilityState === 'visible') {
-      // On screen: a chime and a toast instead of a system notification.
+      // On screen: a chime and a toast. The phone also gets a notification when "Also while open" is on,
+      // so a paired watch (Huawei, Galaxy Watch…) still buzzes.
       if (st.settings.alertSound) playChime(type === 'liquidation_distance' || type === 'control_failed');
       if (st.tab === 'alerts') this.markAlertsSeen();
       else if (!st.toast) this.toast(title, 'warn', undefined, 6_000);
+      if (!(st.settings.notifications && st.settings.botAlerts.notifyWhileOpen && isNative())) return;
+      nativeNotify(title, body, `${type}:${symbol ?? ''}`).catch(() => undefined);
       return;
     }
     if (!st.settings.notifications) return;

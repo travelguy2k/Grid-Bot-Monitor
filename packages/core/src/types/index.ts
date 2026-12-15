@@ -283,6 +283,7 @@ export type AlertType =
   | 'drawdown'
   | 'liquidation_distance'
   | 'out_of_range'
+  | 'near_edge'
   | 'state_changed'
   | 'auto_resume_reminder'
   | 'control_failed'

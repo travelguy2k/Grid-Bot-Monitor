@@ -126,6 +126,12 @@ public class RefreshWorker extends Worker {
         if (rebase) snap.baseDate = today;
         snap.refreshedAt = now;
         snap.save(ctx);
+        // Bot alerts (paused, stopped, near the edge, out of range): notify only, also reach a paired watch.
+        try {
+            BotAlertWatcher.run(ctx, snap);
+        } catch (Exception ignored) {
+            // Try again next time.
+        }
         // Stoch RSI alerts (notify only). A failure here never stops the widget refresh.
         try {
             StochAlertWatcher.run(ctx, snap, client);

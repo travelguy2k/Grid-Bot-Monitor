@@ -148,7 +148,15 @@ public class GridWatchNativePlugin extends Plugin {
             call.reject("Missing title");
             return;
         }
-        Notifier.show(getContext(), title, body, tag);
+        long delay = call.getLong("delayMs", 0L);
+        if (delay > 0) {
+            // Test alert: time to lock the phone first (most watches only get notifications then).
+            android.content.Context ctx = getContext().getApplicationContext();
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                .postDelayed(() -> Notifier.show(ctx, title, body, tag), Math.min(delay, 60_000L));
+        } else {
+            Notifier.show(getContext(), title, body, tag);
+        }
         call.resolve();
     }
 
