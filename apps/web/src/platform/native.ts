@@ -12,6 +12,8 @@ import { isAllowedUrl, type HttpRequest, type HttpResponse, type Transport } fro
  */
 interface DesktopBridge extends GridWatchNativePlugin {
   request(req: HttpRequest): Promise<HttpResponse>;
+  log?(o: { line: string }): Promise<void>;
+  readLog?(): Promise<{ text: string }>;
 }
 const desktop: DesktopBridge | undefined = (globalThis as { gridwatchDesktop?: DesktopBridge })
   .gridwatchDesktop;
@@ -19,6 +21,20 @@ const desktop: DesktopBridge | undefined = (globalThis as { gridwatchDesktop?: D
 /** The Mac app (as opposed to the Android app). */
 export function isDesktop(): boolean {
   return desktop !== undefined;
+}
+
+/** Adds a line to the Mac app's log (nothing elsewhere). Never pass keys or signatures. */
+export function desktopLog(line: string): void {
+  desktop?.log?.({ line }).catch(() => undefined);
+}
+
+/** The Mac app's recent log, for Settings → Copy Mac log. */
+export async function readDesktopLog(): Promise<string> {
+  try {
+    return (await desktop?.readLog?.())?.text ?? '';
+  } catch {
+    return '';
+  }
 }
 
 /** "Mac" or "phone", for text that names the device the key is kept on. */

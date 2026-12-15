@@ -5,7 +5,7 @@ import type { Settings as S } from '../engine/settings';
 import { useStore } from '../engine/store';
 import { exportBackup, importBackup } from '../engine/vault';
 import { wipeAll } from '../platform/db';
-import { appVersion, deviceWord, forgetBackgroundKey, isDesktop, isNative } from '../platform/native';
+import { appVersion, deviceWord, forgetBackgroundKey, isDesktop, isNative, readDesktopLog } from '../platform/native';
 import { Button, Card, Label, Segmented, Toggle } from '../ui/primitives';
 import { WidgetMockups } from '../widgets/WidgetMockups';
 
@@ -381,6 +381,8 @@ export function Settings() {
         </Card>
       )}
 
+      {isDesktop() && <MacLogCard />}
+
       <Card className="p-4">
         <Label>Backup</Label>
         <p className="mt-1 text-[12px] text-muted">
@@ -473,5 +475,32 @@ export function Settings() {
         {version ? ` ${version}` : ''} · open source (MIT) · not affiliated with Pionex
       </p>
     </div>
+  );
+}
+
+/** Mac app only: copies the app's own log (pause and resume steps, Pionex's replies, no key). */
+function MacLogCard() {
+  const [state, setState] = useState<'idle' | 'copied' | 'empty'>('idle');
+  return (
+    <Card className="p-4" data-testid="mac-log">
+      <Label>Mac log</Label>
+      <p className="mt-1 text-[12px] text-muted">
+        If pause, resume or the widget misbehaves, copy this and paste it to whoever helps you with GridWatch.
+        It lists what the app sent to Pionex and the replies, but never your key.
+      </p>
+      <Button
+        className="mt-2 w-full"
+        onClick={() => {
+          void readDesktopLog().then(async (t) => {
+            if (!t) return setState('empty');
+            await navigator.clipboard.writeText(t);
+            setState('copied');
+            setTimeout(() => setState('idle'), 2_000);
+          });
+        }}
+      >
+        {state === 'copied' ? 'Copied' : state === 'empty' ? 'Nothing logged yet' : 'Copy Mac log'}
+      </Button>
+    </Card>
   );
 }

@@ -20,7 +20,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { isAllowedUrl } from '@gridwatch/core';
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, appendFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -39,6 +39,31 @@ function fromApp(e: IpcMainInvokeEvent): void {
   if (!url.startsWith(`${ORIGIN}/`)) throw new Error('Not allowed');
 }
 
+/**
+ * A small log of what the Mac app did (requests by path and HTTP status, Touch ID results, pause and
+ * resume steps), so a problem can be traced. Never the key, the secret or a signature: query
+ * strings and headers are left out. Settings → Copy Mac log reads it.
+ */
+const logFile = () => path.join(app.getPath('logs'), 'gridwatch.log');
+async function log(line: string): Promise<void> {
+  try {
+    const f = logFile();
+    await mkdir(path.dirname(f), { recursive: true });
+    const size = await stat(f).then((x) => x.size).catch(() => 0);
+    if (size > 300_000) await writeFile(f, '');
+    await appendFile(f, `${new Date().toISOString()} ${line.replace(/\s+/g, ' ').slice(0, 400)}\n`);
+  } catch {
+    // logging must never break anything
+  }
+}
+const pathOnly = (url: string) => {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return '?';
+  }
+};
+
 function handle(name: string, fn: (arg: never) => unknown): void {
   ipcMain.handle(`gw:${name}`, async (e, arg) => {
     fromApp(e);
@@ -55,16 +80,26 @@ interface HttpRequest {
 
 handle('request', async (req: HttpRequest) => {
   if (!req || typeof req.url !== 'string' || !isAllowedUrl(req.method, req.url)) {
-    throw new Error(`Blocked: ${req?.method} ${req?.url}`);
+    void log(`blocked ${req?.method} ${pathOnly(req?.url ?? '')}`);
+    throw new Error(`Blocked: ${req?.method} ${pathOnly(req?.url ?? '')}`);
   }
-  const res = await net.fetch(req.url, {
-    method: req.method,
-    headers: req.headers,
-    body: req.method === 'POST' ? req.body : undefined,
-    cache: 'no-store',
-    credentials: 'omit',
-  });
-  return { status: res.status, body: await res.text() };
+  try {
+    const res = await net.fetch(req.url, {
+      method: req.method,
+      headers: req.headers,
+      body: req.method === 'POST' ? req.body : undefined,
+      cache: 'no-store',
+      credentials: 'omit',
+    });
+    const body = await res.text();
+    // Every POST (pause, resume and their dry runs) is logged with Pionex's reply; GETs only on errors.
+    if (req.method === 'POST' || res.status >= 400)
+      void log(`${req.method} ${pathOnly(req.url)} -> ${res.status} ${body.slice(0, 240)}`);
+    return { status: res.status, body };
+  } catch (e) {
+    void log(`${req.method} ${pathOnly(req.url)} failed: ${String(e)}`);
+    throw e;
+  }
 });
 
 handle('saveCredentials', async ({ key, secret }: { key: string; secret: string }) => {
@@ -101,10 +136,17 @@ handle('clearCredentials', async () => {
 handle('confirmIdentity', async ({ reason }: { reason?: string }) => {
   if (process.platform !== 'darwin' || !systemPreferences.canPromptTouchID())
     return { result: 'unavailable' };
+  void log(`touch id asked: ${reason ?? ''}`);
   try {
-    await systemPreferences.promptTouchID(reason || 'confirm it is you');
+    // Never wait forever: after a minute the app falls back to the passphrase.
+    await Promise.race([
+      systemPreferences.promptTouchID(reason || 'confirm it is you'),
+      new Promise((_, no) => setTimeout(() => no(new Error('timed out')), 60_000)),
+    ]);
+    void log('touch id ok');
     return { result: 'ok' };
-  } catch {
+  } catch (e) {
+    void log(`touch id not ok: ${String(e)}`);
     return { result: 'cancel' };
   }
 });
@@ -151,6 +193,17 @@ handle('writeSnapshot', async ({ json }: { json?: string }) => {
   }
   await writeFile(widgetFile(), json, { mode: 0o644 });
   await writeWidgetContainer(json);
+});
+handle('log', async ({ line }: { line?: string }) => {
+  if (typeof line === 'string') await log(`app: ${line}`);
+});
+handle('readLog', async () => {
+  try {
+    const text = await readFile(logFile(), 'utf8');
+    return { text: text.split('\n').slice(-300).join('\n') };
+  } catch {
+    return { text: '' };
+  }
 });
 // Android-only: the background job.
 handle('refreshNow', async () => undefined);

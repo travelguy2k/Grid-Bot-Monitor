@@ -51,6 +51,7 @@ import {
   backgroundDayStart,
   forgetBackgroundKey,
   confirmIdentity,
+  desktopLog,
   deviceWord,
   isDesktop,
   isNative,
@@ -1107,6 +1108,24 @@ export class Engine {
     return Date.now() < this.store.get().stepUpUntil;
   }
 
+  /** Says why a control can't run instead of doing nothing. */
+  private controlReady(botId: string, what: string): boolean {
+    const v = this.store.get().bots[botId];
+    const why = !this.controller
+      ? 'Not connected to Pionex yet. Wait a moment and try again.'
+      : !v
+        ? 'This bot is no longer listed.'
+        : v.detail.kind !== 'futures_grid'
+          ? 'Only futures grid bots can be paused or resumed from the app.'
+          : null;
+    if (why) {
+      desktopLog(`${what} not sent: ${why}`);
+      this.toast(why, 'down');
+      return false;
+    }
+    return true;
+  }
+
   grantStepUp(): void {
     this.store.set({ stepUpUntil: Date.now() + this.store.get().settings.stepUpMinutes * 60_000 });
   }
@@ -1138,9 +1157,11 @@ export class Engine {
     } = {},
   ): Promise<boolean> {
     const v = this.store.get().bots[botId];
+    if (!this.controlReady(botId, 'pause')) return false;
     if (!v || v.detail.kind !== 'futures_grid' || !this.controller) return false;
     const bot = v.detail;
     const move5m = v.move5m ?? 0;
+    desktopLog(`pause ${bot.symbol} start`);
     this.patchBot(botId, { pending: 'pausing', lastError: null });
     const r = await settle(
       this.controller.pause(bot, {
@@ -1150,11 +1171,13 @@ export class Engine {
       }),
     );
     if (!r.ok) {
+      desktopLog(`pause ${bot.symbol} failed: ${r.message}`);
       this.patchBot(botId, { pending: null, lastError: r.message });
       this.toast(r.message, 'down');
       navigator.vibrate?.([30, 60, 30]);
       return false;
     }
+    desktopLog(`pause ${bot.symbol} ok`);
     navigator.vibrate?.(40);
     this.controlWorked();
     const ref = r.confirmedPrice ?? v.price ?? 0;
@@ -1475,9 +1498,12 @@ export class Engine {
 
   async resumeNow(botId: string): Promise<boolean> {
     const v = this.store.get().bots[botId];
+    if (!this.controlReady(botId, 'resume')) return false;
     if (!v || v.detail.kind !== 'futures_grid' || !this.controller) return false;
+    desktopLog(`resume ${v.detail.symbol} start`);
     this.patchBot(botId, { pending: 'resuming', lastError: null });
     const r = await settle(this.controller.resume(v.detail, { reason: 'manual' }));
+    desktopLog(`resume ${v.detail.symbol} ${r.ok ? 'ok' : `failed: ${r.message}`}`);
     this.patchBot(botId, {
       pending: null,
       lastError: r.ok ? null : r.message,
@@ -1539,9 +1565,14 @@ export class Engine {
       return;
     }
     // Phone app: fingerprint / face / screen lock first; the passphrase sheet only as a fallback.
+    desktopLog(`step-up asked: ${reason}`);
     void confirmIdentity(reason).then((r) => {
-      if (r === 'ok') this.completeStepUp(true);
-      else if (this.pendingStepUp === action) this.open({ kind: 'step_up', reason });
+      desktopLog(`step-up answer: ${r}`);
+      if (r === 'ok') {
+        // Run the action that asked, even if another press came in meanwhile.
+        if (this.pendingStepUp === null) this.pendingStepUp = action;
+        this.completeStepUp(true);
+      } else if (this.pendingStepUp === action) this.open({ kind: 'step_up', reason });
     });
   }
 
@@ -1551,7 +1582,13 @@ export class Engine {
     this.open(null);
     if (ok) {
       this.grantStepUp();
-      a?.();
+      desktopLog(`step-up granted, action ${a ? 'runs' : 'missing'}`);
+      try {
+        a?.();
+      } catch (e) {
+        desktopLog(`action failed: ${String(e)}`);
+        this.toast(`Could not start: ${String(e)}`, 'down');
+      }
     }
   }
 
