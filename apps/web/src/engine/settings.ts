@@ -80,6 +80,15 @@ export interface Settings {
   alertSound: boolean;
   /** Stoch RSI overbought / oversold alerts (alerts only, never pause or resume). */
   stochAlert: StochAlertRule;
+  botAlerts: BotAlertSettings;
+}
+
+/** Bot alerts that also reach a paired watch through the phone's notifications. */
+export interface BotAlertSettings {
+  /** Alert when a running bot's price comes within this many grid lines of either end (0 = off). */
+  nearEdgeLines: number;
+  /** Also post a phone notification while GridWatch is on screen, so a watch still buzzes. */
+  notifyWhileOpen: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -137,4 +146,5 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: false,
   alertSound: true,
   stochAlert: { ...DEFAULT_STOCH_ALERT },
+  botAlerts: { nearEdgeLines: 2, notifyWhileOpen: true },
 };

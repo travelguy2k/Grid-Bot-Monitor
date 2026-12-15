@@ -53,6 +53,8 @@ public final class WidgetSnapshot {
     public final List<Bot> bots = new ArrayList<>();
     /** Stoch RSI alert rule the app wrote (null = none). Alerts only, never pause or resume. */
     public JSONObject stochAlert;
+    /** Bot alert settings the app wrote ({enabled, nearEdgeLines}); null = none yet. */
+    public JSONObject botAlerts;
 
     static Double optD(JSONObject o, String k) {
         if (o == null || !o.has(k) || o.isNull(k)) return null;
@@ -72,6 +74,7 @@ public final class WidgetSnapshot {
             s.refreshedAt = j.optLong("refreshedAt", 0);
             s.baseDate = j.optString("baseDate", "");
             s.stochAlert = j.optJSONObject("stochAlert");
+            s.botAlerts = j.optJSONObject("botAlerts");
             JSONArray arr = j.optJSONArray("bots");
             if (arr != null) {
                 for (int i = 0; i < arr.length(); i++) {
@@ -146,6 +149,7 @@ public final class WidgetSnapshot {
             }
             j.put("bots", arr);
             if (stochAlert != null) j.put("stochAlert", stochAlert);
+            if (botAlerts != null) j.put("botAlerts", botAlerts);
             return j.toString();
         } catch (JSONException e) {
             return "{}";

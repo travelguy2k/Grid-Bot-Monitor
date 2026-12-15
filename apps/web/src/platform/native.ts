@@ -93,6 +93,8 @@ export interface WidgetSnapshot {
   bots: WidgetBot[];
   /** Off when notifications are off in Settings. Alerts only: the background job never pauses or resumes. */
   stochAlert?: BackgroundStochAlert;
+  /** Bot paused / resumed / stopped, near the grid edge, out of range: checked by the background job too. */
+  botAlerts?: { enabled: boolean; nearEdgeLines: number };
 }
 
 interface GridWatchNativePlugin {
@@ -105,7 +107,7 @@ interface GridWatchNativePlugin {
   readSnapshot?(): Promise<{ json: string; today: string }>;
   refreshNow(): Promise<void>;
   appVersion(): Promise<{ version: string }>;
-  showNotification(o: { title: string; body: string; tag: string }): Promise<void>;
+  showNotification(o: { title: string; body: string; tag: string; delayMs?: number }): Promise<void>;
   notificationStatus(): Promise<{ state: NotifyPermission }>;
   requestNotifications(): Promise<{ state: NotifyPermission }>;
   openNotificationSettings(): Promise<void>;
@@ -176,6 +178,24 @@ export async function backgroundDayStart(): Promise<Map<string, { profit: number
 export async function nativeNotify(title: string, body: string, tag: string): Promise<void> {
   if (!isNative()) return;
   await Native.showNotification({ title, body, tag });
+}
+
+/**
+ * A test notification after a short wait, so there's time to lock the phone (most watches only get
+ * notifications while the phone is locked). Android waits natively; elsewhere a timer does.
+ */
+export async function testNotify(delayMs: number): Promise<void> {
+  const title = 'GridWatch test alert';
+  const body = 'If this is on your watch, bot alerts will be too.';
+  if (isNative() && !isDesktop()) {
+    await Native.showNotification({ title, body, tag: 'test', delayMs });
+    return;
+  }
+  setTimeout(() => {
+    if (isNative()) void Native.showNotification({ title, body, tag: 'test' }).catch(() => undefined);
+    else if (typeof Notification !== 'undefined' && Notification.permission === 'granted')
+      new Notification(title, { body });
+  }, delayMs);
 }
 
 /** Whether alerts can show as notifications: Android's permission in the app, the browser's otherwise. */

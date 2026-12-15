@@ -24,7 +24,7 @@ public final class Notifier {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm == null || nm.getNotificationChannel(CHANNEL) != null) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Alerts", NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("Stoch RSI and other GridWatch alerts");
+        ch.setDescription("Bot paused or stopped, near the grid edge, Stoch RSI and other GridWatch alerts");
         nm.createNotificationChannel(ch);
     }
 

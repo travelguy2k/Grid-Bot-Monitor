@@ -34,6 +34,7 @@ export * from './stats/drawdown.js';
 
 export * from './alerts/dedupe.js';
 export * from './alerts/stochAlert.js';
+export * from './alerts/edgeAlert.js';
 export * from './audit/audit.js';
 export * from './storage/bytes.js';
 export * from './storage/envelope.js';
