@@ -275,6 +275,7 @@ function DemoControls() {
 
 export function Overview() {
   const order = useStore(engine.store, (s) => s.order);
+  const loadError = useStore(engine.store, (s) => s.error);
   const error = useStore(engine.store, (s) => s.error);
   const anyRunningFutures = useStore(engine.store, (s) =>
     s.order.some(
@@ -303,7 +304,11 @@ export function Overview() {
           <SafeBotCard key={id} id={id} />
         ))}
       </div>
-      {order.length === 0 && <Card className="p-6 text-center text-muted">No bots found for this key.</Card>}
+      {order.length === 0 && (
+        <Card className="p-6 text-center text-muted" data-testid="no-bots">
+          {loadError ?? 'No bots found for this key.'}
+        </Card>
+      )}
       {anyRunningFutures && (
         <button
           className="w-full rounded-2xl border border-warn/40 py-3 text-[14px] font-medium text-warn"

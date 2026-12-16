@@ -313,8 +313,23 @@ export class Engine {
     });
     await this.loadLocal();
     try {
-      const { caps, bots } = await detectCapabilities(this.client, this.clock);
+      const client = this.client;
+      const { caps, bots } = await detectCapabilities(client, this.clock);
       this.store.set({ caps });
+      if (caps.botRead !== 'yes') {
+        // Couldn't list the bots (offline right after the Mac wakes, a clock that's off, or a key
+        // Pionex refuses). Say why and try again, rather than showing "no bots" for good.
+        const why = caps.notes.join(' ') || 'Pionex did not answer.';
+        desktopLog(`bot list failed: ${why}`);
+        this.store.set({ connection: 'offline', error: `Couldn't load your bots: ${why} Trying again…` });
+        window.setTimeout(() => {
+          if (this.client !== client) return;
+          this.stop();
+          void this.connect(transport, credentials);
+        }, 30_000);
+        return;
+      }
+      if (this.store.get().error?.startsWith("Couldn't load your bots")) this.store.set({ error: null });
       const order = bots.map((b) => b.id);
       const views: Record<string, BotView> = {};
       for (const b of bots) {

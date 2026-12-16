@@ -92,8 +92,9 @@ handle('request', async (req: HttpRequest) => {
       credentials: 'omit',
     });
     const body = await res.text();
-    // Every POST (pause, resume and their dry runs) is logged with Pionex's reply; GETs only on errors.
-    if (req.method === 'POST' || res.status >= 400)
+    // Every POST (pause, resume and their dry runs) is logged with Pionex's reply; GETs only when
+    // Pionex refuses (it often answers HTTP 200 with result:false).
+    if (req.method === 'POST' || res.status >= 400 || /"result"\s*:\s*false/.test(body))
       void log(`${req.method} ${pathOnly(req.url)} -> ${res.status} ${body.slice(0, 240)}`);
     return { status: res.status, body };
   } catch (e) {
