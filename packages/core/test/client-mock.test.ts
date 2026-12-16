@@ -69,10 +69,10 @@ describe('Pionex client against the mock', () => {
 });
 
 describe('capability detection', () => {
-  it('control key: read, bot read and bot control all yes, nothing paused', async () => {
+  it('control key: read and bot read yes; bot control unknown until a real pause (dry runs pass without the permission)', async () => {
     const { client, clock, mock } = setup();
     const { caps } = await detectCapabilities(client, clock);
-    expect(caps).toMatchObject({ read: 'yes', botRead: 'yes', botControl: 'yes', withdraw: 'cannot_detect' });
+    expect(caps).toMatchObject({ read: 'yes', botRead: 'yes', botControl: 'unknown', withdraw: 'cannot_detect' });
     expect(mock.botState(MOCK_BOT_IDS.xrp)!.status).toBe('running');
     expect(mock.requests.some((r) => r.url.includes('/pause?') || r.url.includes('/resume?'))).toBe(false);
   });
@@ -86,7 +86,7 @@ describe('capability detection', () => {
     }
     const before = mock.requests.length;
     const { caps } = await detectCapabilities(client, clock);
-    expect(caps.botControl).toBe('yes');
+    expect(caps.botControl).toBe('unknown');
     const later = mock.requests.slice(before);
     expect(later.some((r) => r.url.includes('/pause?') || r.url.includes('/resume?'))).toBe(false);
     expect(later.some((r) => r.url.includes('/pauseCheck'))).toBe(true);

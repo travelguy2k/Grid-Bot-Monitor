@@ -46,7 +46,10 @@ export function Settings() {
                 ) : caps.botControl === 'no' ? (
                   <span className="text-warn">Read only: pause and resume are off.</span>
                 ) : (
-                  <span className="text-muted">Bot trading not confirmed yet. Pause and resume still check with Pionex first.</span>
+                  <span className="text-muted">
+                    Bot trading not confirmed yet: Pionex only confirms it on a real pause or resume. In Pionex,
+                    make sure this key has the Bot trading permission.
+                  </span>
                 )}
               </div>
             )}

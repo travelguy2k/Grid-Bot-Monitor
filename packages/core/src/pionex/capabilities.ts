@@ -6,10 +6,10 @@ import { PionexError } from './errors.js';
  * Works out what a key can do without changing anything.
  * - Read: GET account/balances
  * - Bot read: GET bot/orders
- * - Bot control: a dry-run on a futures grid: resumeCheck on a RUNNING one (with "Bot trading"
- *   Pionex answers checkResult:false / ORDER_NOT_PAUSED), or pauseCheck on a PAUSED one when none
- *   is running. Without the permission either answers PERMISSION_DENIED.
- *   We never call pause or resume to find out.
+ * - Bot control: a dry-run on a futures grid: resumeCheck on a RUNNING one, or pauseCheck on a
+ *   PAUSED one when none is running. A PERMISSION_DENIED answer means 'no'. Any other answer stays
+ *   'unknown': Pionex answers the dry runs even for keys without Bot trading (seen 16 Dec 2026),
+ *   so only a real pause or resume confirms it. We never call pause or resume to find out.
  * - Withdraw: no API reveals it, so the user is asked to confirm.
  */
 export async function detectCapabilities(
@@ -47,6 +47,8 @@ export async function detectCapabilities(
     notes.push('Bot control is checked against a futures grid. You have none, so it is unknown for now.');
   }
 
+  // A dry run only ever proves "no"; "yes" waits for a real pause or resume.
+  if (botControl === 'yes') botControl = 'unknown';
   return {
     caps: { read, botRead, botControl, withdraw: 'cannot_detect', checkedAt: clock.now(), notes },
     bots: list,

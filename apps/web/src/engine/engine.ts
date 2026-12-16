@@ -380,7 +380,10 @@ export class Engine {
       // Not known yet (e.g. a network hiccup): check again soon rather than in 6 hours.
       this.timers.push(
         window.setInterval(() => {
-          if (this.store.get().caps?.botControl === 'unknown') void this.refreshCaps();
+          const c = this.store.get().caps;
+          // Only after an outage note: a plain "unknown" (no real pause yet) needs no re-check.
+          if (c?.botControl === 'unknown' && c.notes.some((n) => n.startsWith('Bot trading:')))
+            void this.refreshCaps();
         }, 120_000),
       );
     } catch (e) {
@@ -392,6 +395,9 @@ export class Engine {
     if (!this.client) return;
     try {
       const { caps } = await detectCapabilities(this.client, this.clock);
+      // A real pause or resume outranks a dry run: keep what it taught us.
+      const prev = this.store.get().caps?.botControl;
+      if (caps.botControl === 'unknown' && (prev === 'yes' || prev === 'no')) caps.botControl = prev;
       this.store.set({ caps });
     } catch {
       /* keep the previous result */
@@ -1187,6 +1193,7 @@ export class Engine {
     );
     if (!r.ok) {
       desktopLog(`pause ${bot.symbol} failed: ${r.message}`);
+      this.controlRefused(r);
       this.patchBot(botId, { pending: null, lastError: r.message });
       this.toast(r.message, 'down');
       navigator.vibrate?.([30, 60, 30]);
@@ -1506,6 +1513,13 @@ export class Engine {
   }
 
   /** A pause or resume Pionex accepted proves the key has Bot trading. */
+  /** Pionex refused a real pause or resume for lack of permission: the key is read only. */
+  private controlRefused(r: { permissionDenied?: boolean }): void {
+    const caps = this.store.get().caps;
+    if (r.permissionDenied && caps && caps.botControl !== 'no')
+      this.store.set({ caps: { ...caps, botControl: 'no' } });
+  }
+
   private controlWorked(): void {
     const caps = this.store.get().caps;
     if (caps && caps.botControl !== 'yes') this.store.set({ caps: { ...caps, botControl: 'yes' } });
@@ -1519,6 +1533,7 @@ export class Engine {
     this.patchBot(botId, { pending: 'resuming', lastError: null });
     const r = await settle(this.controller.resume(v.detail, { reason: 'manual' }));
     desktopLog(`resume ${v.detail.symbol} ${r.ok ? 'ok' : `failed: ${r.message}`}`);
+    if (!r.ok) this.controlRefused(r);
     this.patchBot(botId, {
       pending: null,
       lastError: r.ok ? null : r.message,

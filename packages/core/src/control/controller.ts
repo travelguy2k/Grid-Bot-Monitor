@@ -22,6 +22,8 @@ export interface ControlResult {
   confirmedAt: number | null;
   message: string;
   detail?: FuturesGridDetail;
+  /** Pionex refused for lack of permission (the dry runs pass even then). */
+  permissionDenied?: boolean;
 }
 
 /**
@@ -220,7 +222,13 @@ export class PauseController {
     e?: unknown,
   ): ControlResult {
     this.log(bot, action, price, 'error', { message }, e instanceof PionexError ? e.raw : undefined);
-    return { ok: false, confirmedPrice: null, confirmedAt: null, message };
+    return {
+      ok: false,
+      confirmedPrice: null,
+      confirmedAt: null,
+      message,
+      ...(e instanceof PionexError && e.isPermissionDenied ? { permissionDenied: true } : {}),
+    };
   }
 
   private log(
