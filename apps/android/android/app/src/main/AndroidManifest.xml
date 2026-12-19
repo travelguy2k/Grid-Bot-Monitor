@@ -13,7 +13,7 @@
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
-            android:name=".MainActivity"
+            android:name="app.gridwatch.monitor.MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
@@ -37,7 +37,7 @@
         </provider>
         <!-- Home-screen widgets: display only, they read the local snapshot and can never pause or resume. -->
         <receiver
-            android:name=".GridWatchWidget"
+            android:name="app.gridwatch.monitor.GridWatchWidget"
             android:exported="false"
             android:label="GridPilot">
             <intent-filter>
@@ -49,7 +49,7 @@
         </receiver>
 
         <receiver
-            android:name=".GridWatchWidgetSmall"
+            android:name="app.gridwatch.monitor.GridWatchWidgetSmall"
             android:exported="false"
             android:label="GridPilot (small)">
             <intent-filter>

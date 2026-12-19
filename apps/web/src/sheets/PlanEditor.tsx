@@ -170,12 +170,6 @@ const TIMERS = [
   { ms: 4 * 60 * 60_000, label: '4h' },
 ];
 
-function ordinal(n: number): string {
-  const t = n % 100;
-  const suffix = t >= 11 && t <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
-  return `${n}${suffix}`;
-}
-
 function parseLevel(s: string): number | null {
   const t = s.trim();
   if (!t) return null;
@@ -589,17 +583,20 @@ export function usePlanEditor(
             <span className="num text-text">Price now {fmtPrice(cur, prec)}</span>
           </div>
           <div className="grid grid-cols-4 gap-1.5">
-            {GRID_PAUSE_PRESETS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setGridsCount(c)}
-                aria-pressed={gridsCount === c}
-                className={`min-h-[40px] rounded-full border text-[13px] ${gridsCount === c ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong'}`}
-              >
-                {c === 1 ? 'Instant' : `${c} grids`}
-              </button>
-            ))}
+            {GRID_PAUSE_PRESETS.map((c) => {
+              const prefix = gridsDir === 'either' ? '±' : gridsDir === 'up' ? '+' : '−';
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setGridsCount(c)}
+                  aria-pressed={gridsCount === c}
+                  className={`min-h-[40px] rounded-full border text-[13px] ${gridsCount === c ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong'}`}
+                >
+                  {c === 1 ? 'Next line' : `${prefix}${c} grids`}
+                </button>
+              );
+            })}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -635,20 +632,23 @@ export function usePlanEditor(
             size="sm"
             value={gridsDir}
             options={[
-              { value: 'up', label: 'Up ▲' },
               { value: 'down', label: 'Down ▼' },
               { value: 'either', label: 'Either ↕' },
+              { value: 'up', label: 'Up ▲' },
             ]}
             onChange={setGridsDir}
             label="Grid direction"
           />
           {!result.error && result.gridLines && (
             <p className="text-[12px] text-muted" data-testid="grid-pause-preview">
-              Resumes once price is just past the{' '}
-              {gridsCount === 1 ? 'next grid line' : `${ordinal(gridsCount)} grid line`}{' '}
+              Resumes if price{' '}
               {[
-                result.gridLines.up !== null ? `up (${fmtPrice(result.gridLines.up, prec)})` : null,
-                result.gridLines.down !== null ? `down (${fmtPrice(result.gridLines.down, prec)})` : null,
+                result.gridLines.up !== null
+                  ? `rises ${gridsCount === 1 ? '1 grid' : `${gridsCount} grids`} (past ${fmtPrice(result.gridLines.up, prec)})`
+                  : null,
+                result.gridLines.down !== null
+                  ? `drops ${gridsCount === 1 ? '1 grid' : `${gridsCount} grids`} (past ${fmtPrice(result.gridLines.down, prec)})`
+                  : null,
               ]
                 .filter(Boolean)
                 .join(' or ')}

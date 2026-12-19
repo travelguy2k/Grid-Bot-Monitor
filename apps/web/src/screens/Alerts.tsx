@@ -127,8 +127,8 @@ function StochAlertCard() {
       <TipHeading label="Stoch RSI alerts">
         Get a notification when Stoch RSI %K moves into overbought (at or above the upper level) or oversold
         (at or below the lower level) on the timeframes you pick. Checked when each candle closes, so a brief
-        spike doesn't count, and once per move into a zone. GridWatch never pauses or resumes on these: you
-        decide in Pionex.
+        spike doesn&apos;t count, and once per move into a zone. GridPilot never pauses or resumes on these: you
+        decide.
       </TipHeading>
       <Toggle checked={rule.enabled} onChange={(enabled) => set({ enabled })} label="Alert me" />
       {rule.enabled && (
@@ -216,11 +216,11 @@ export function Alerts() {
           hint={
             perm === 'denied'
               ? native
-                ? `Turned off for GridWatch in your ${deviceWord()} settings. Tap to open them and allow notifications.`
+                ? `Turned off for GridPilot in your ${deviceWord()} settings. Tap to open them and allow notifications.`
                 : 'Blocked in browser settings.'
               : native
-                ? `Shows alerts on your ${deviceWord()} while GridWatch is in the background.`
-                : 'Only while this tab is open. Background alerts need the Android or Mac app, or your own push service.'
+                ? `Shows alerts on your ${deviceWord()} while GridPilot is in the background.`
+                : 'Only while this tab is open. Background alerts need the Android or Mac app.'
           }
           onChange={async (x) => {
             if (x && perm === 'denied' && native) {
@@ -235,7 +235,7 @@ export function Alerts() {
         <Toggle
           checked={settings.alertSound}
           label="Sound while the app is open"
-          hint="A short chime and a banner for each alert while GridWatch is on screen. In the background, the notification uses your phone's notification sound."
+          hint="A short chime and a banner for each alert while GridPilot is on screen. In the background, the notification uses your phone's notification sound."
           onChange={(alertSound) => {
             void engine.updateSettings({ alertSound });
             if (alertSound) playChime(false);

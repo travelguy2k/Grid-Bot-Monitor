@@ -11,7 +11,7 @@ android {
     namespace = "app.gridwatch.monitor"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.gridwatch.monitor"
+        applicationId "app.gridpilot.android"
         minSdkVersion rootProject.ext.minSdkVersion
         // CI sets these: the run number keeps every build newer than the last, so updates install over it.
         versionCode((System.getenv("GRIDWATCH_VERSION_CODE") ?: "1").toInteger())

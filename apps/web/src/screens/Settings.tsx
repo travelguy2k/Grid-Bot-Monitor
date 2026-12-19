@@ -357,7 +357,7 @@ export function Settings() {
         <Card className="p-4" data-testid="data-check">
           <Label>Data check</Label>
           <p className="mt-1 text-[12px] text-muted">
-            If a number looks wrong, copy this and send it to whoever helps you with GridWatch. It holds what
+            If a number looks wrong, copy this and send it to whoever helps you with {APP_NAME}. It holds what
             Pionex sent and what the app made of it: amounts and prices, but no key and no account ids. The
             app never sends it anywhere by itself.
           </p>
@@ -450,10 +450,19 @@ export function Settings() {
       <Card className="p-4">
         <Label>Privacy</Label>
         <p className="mt-1 text-[12px] text-muted">
-          No accounts, no analytics, no tracking. This app only talks to Pionex (through your relay on this
-          computer) and, if you turn it on, a push service you run. Your key never leaves this device in any
-          form except as a request signature.
+          No accounts, no analytics, no tracking.{' '}
+          {isNative()
+            ? `${APP_NAME} talks directly from this device to Pionex. Your API key is stored locally in secure storage and never leaves this device except as a request signature.`
+            : `${APP_NAME} only talks to Pionex (through your own local relay). Your key never leaves this device except as a request signature.`}
         </p>
+        <a
+          href="https://travelguy2k.github.io/Grid-Bot-Monitor/privacy.html"
+          target="_blank"
+          rel="noreferrer"
+          className="mt-2 inline-block text-[12px] font-medium text-accent underline underline-offset-2"
+        >
+          Read full privacy policy ↗
+        </a>
         {confirmWipe ? (
           <div className="mt-3 grid grid-cols-2 gap-2">
             <Button tone="ghost" onClick={() => setConfirmWipe(false)}>
@@ -493,7 +502,7 @@ function MacLogCard() {
     <Card className="p-4" data-testid="mac-log">
       <Label>Mac log</Label>
       <p className="mt-1 text-[12px] text-muted">
-        If pause, resume or the widget misbehaves, copy this and paste it to whoever helps you with GridWatch.
+        If pause, resume or the widget misbehaves, copy this and paste it to whoever helps you with {APP_NAME}.
         It lists what the app sent to Pionex and the replies, but never your key.
       </p>
       <Button

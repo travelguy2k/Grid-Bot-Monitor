@@ -153,7 +153,7 @@ export function WidgetMockups() {
           <Frame w={240} h={200} label="Menu bar">
             <div className="flex h-full flex-col text-[12px]">
               <div className="mb-1 flex justify-between text-faint">
-                <span>GridWatch</span>
+                <span>GridPilot</span>
                 <span className="num">{fmtUsd(equity, 0)}</span>
               </div>
               {bots.map((v) => (
@@ -164,7 +164,7 @@ export function WidgetMockups() {
                 </div>
               ))}
               <div className="mt-auto rounded-lg bg-surface px-2 py-1.5 text-center text-muted">
-                Open GridWatch to pause…
+                Open GridPilot to pause…
               </div>
             </div>
           </Frame>

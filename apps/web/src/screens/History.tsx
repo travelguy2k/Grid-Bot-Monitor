@@ -56,7 +56,7 @@ export function History() {
               className="!min-h-[36px] text-[12px]"
               disabled={!audit.length}
               onClick={() =>
-                download(`gridwatch-audit-${new Date().toISOString().slice(0, 10)}.csv`, auditToCsv(audit))
+                download(`gridpilot-audit-${new Date().toISOString().slice(0, 10)}.csv`, auditToCsv(audit))
               }
             >
               Export CSV

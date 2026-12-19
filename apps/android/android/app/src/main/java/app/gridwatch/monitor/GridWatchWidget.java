@@ -20,7 +20,7 @@ import java.util.Locale;
  */
 public class GridWatchWidget extends AppWidgetProvider {
 
-    static final String ACTION_REFRESH = "app.gridwatch.monitor.WIDGET_REFRESH";
+    static final String ACTION_REFRESH = "app.gridpilot.android.WIDGET_REFRESH";
     /** Older than this, the widget shows the data dimmed with its age. */
     static final long STALE_MS = 30 * 60 * 1000L;
 

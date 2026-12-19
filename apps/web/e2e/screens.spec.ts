@@ -94,19 +94,23 @@ test('custom pause: 4 saved profiles, multi-trigger grids + presets, arrows, Ins
   }
   await sheet.getByTestId('profile-tab-grids').click();
   await expect(sheet.getByTestId('grids-value')).toHaveText('2');
-  await sheet.getByRole('button', { name: '5 grids' }).click();
+  await sheet.getByRole('button', { name: '±5 grids' }).click();
   await expect(sheet.getByTestId('grids-value')).toHaveText('5');
+  await expect(sheet.getByTestId('grid-pause-preview')).toContainText('rises 5 grids');
+  await expect(sheet.getByTestId('grid-pause-preview')).toContainText('drops 5 grids');
   await sheet.getByTestId('grids-up').click();
   await expect(sheet.getByTestId('grids-value')).toHaveText('6');
   await sheet.getByTestId('grids-down').click();
   await sheet.getByTestId('grids-down').click();
   await expect(sheet.getByTestId('grids-value')).toHaveText('4');
-  await expect(sheet.getByTestId('grid-pause-preview')).toContainText('4th grid line');
-  await sheet.getByRole('button', { name: 'Instant' }).click();
+  await expect(sheet.getByTestId('grid-pause-preview')).toContainText('rises 4 grids');
+  await expect(sheet.getByTestId('grid-pause-preview')).toContainText('drops 4 grids');
+  await sheet.getByRole('button', { name: 'Next line' }).click();
   await expect(sheet.getByTestId('grids-value')).toHaveText('1');
   await expect(sheet.getByTestId('grids-down')).toBeDisabled();
-  await expect(sheet.getByTestId('grid-pause-preview')).toContainText('next grid line');
-  await sheet.getByRole('button', { name: '10 grids' }).click();
+  await expect(sheet.getByTestId('grid-pause-preview')).toContainText('rises 1 grid');
+  await expect(sheet.getByTestId('grid-pause-preview')).toContainText('drops 1 grid');
+  await sheet.getByRole('button', { name: '±10 grids' }).click();
   // Multiple triggers can be combined inside a saved profile (e.g. Grids + Stoch RSI).
   await sheet.getByRole('group', { name: 'Auto-resume options' }).getByRole('button', { name: 'Stoch RSI' }).click();
   await expect(sheet.getByTestId('stoch-panel')).toBeVisible();
