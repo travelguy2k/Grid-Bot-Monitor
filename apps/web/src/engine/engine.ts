@@ -1075,6 +1075,7 @@ export class Engine {
           gridsToday: row ? row.gridsNow - row.gridsStart : null,
           grid: 'grid' in d ? { ...d.grid } : null,
           pauseLine: d.status === 'paused' ? (v.pauseRecord?.ref?.line ?? null) : null,
+          coinMargined: d.kind === 'futures_grid' && d.coinMargined,
         };
       });
     const snap: WidgetSnapshot = {
@@ -1628,6 +1629,13 @@ export class Engine {
     }
     for (const sym of toCheck) void this.checkGapCandles(sym, gapFrom!, now);
     await kvSet('plans', this.plansStore);
+  }
+
+  /** Restore saved resume plans from an encrypted backup. */
+  async importPlans(plans: Record<string, { plan: ResumePlan; pausedAt: number }>): Promise<void> {
+    this.plansStore = { ...plans };
+    await kvSet('plans', this.plansStore);
+    if (this.store.get().phase === 'ready') await this.restorePlans();
   }
 
   async clearPlan(botId: string, cancelPionex = false): Promise<void> {

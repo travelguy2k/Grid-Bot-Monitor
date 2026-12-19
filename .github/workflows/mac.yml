@@ -18,9 +18,9 @@ jobs:
     # The dmg is universal (Apple chips and Intel) whichever runner builds it.
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -32,7 +32,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         working-directory: apps/desktop
         run: scripts/build-mac.sh "0.1.0-test.${{ github.run_number }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: GridWatch-mac
           path: apps/desktop/release/*.dmg

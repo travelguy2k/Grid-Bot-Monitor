@@ -1,4 +1,4 @@
-import { open, seal, utf8Encode, type Envelope } from '@gridwatch/core';
+import { open, seal, utf8Encode, type Envelope, type ResumePlan } from '@gridwatch/core';
 import { argon2Kdf, webAead, newId } from '../platform/crypto';
 import { kvGet, kvSet, type StoredProfile } from '../platform/db';
 import { engine } from './engine';
@@ -70,8 +70,11 @@ export async function importBackup(file: File, passphrase: string): Promise<bool
     const env = JSON.parse(await file.text()) as Envelope;
     const data = JSON.parse(
       await open(webAead, argon2Kdf, utf8Encode(passphrase), env, 'gridwatch-backup'),
-    ) as { settings?: object };
-    if (data.settings) await engine.updateSettings(data.settings);
+    ) as { settings?: object; plans?: Record<string, { plan: ResumePlan; pausedAt: number }> };
+    if (data.settings && typeof data.settings === 'object') await engine.updateSettings(data.settings);
+    if (data.plans && typeof data.plans === 'object' && !Array.isArray(data.plans)) {
+      await engine.importPlans(data.plans);
+    }
     return true;
   } catch {
     return false;

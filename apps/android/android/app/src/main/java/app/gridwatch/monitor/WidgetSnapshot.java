@@ -40,6 +40,15 @@ public final class WidgetSnapshot {
         public String gridMode;
         /** Grid line the bot was paused at (the app's pause counter); null when not paused. */
         public Double pauseLine;
+        /** True for coin-margined futures grids, where gridProfit / todayProfit are in the coin, not USDT. */
+        public boolean coinMargined;
+
+        /** Today's grid profit in USD (coin-margined bots earn in the coin, so multiply by price). */
+        public Double todayProfitUsd() {
+            if (todayProfit == null) return null;
+            if (!coinMargined) return todayProfit;
+            return price != null && price > 0 ? todayProfit * price : null;
+        }
     }
 
     public long ts;
@@ -92,6 +101,7 @@ public final class WidgetSnapshot {
                     x.dayStartGrids = optD(b, "dayStartGrids");
                     x.gridsToday = optD(b, "gridsToday");
                     x.pauseLine = optD(b, "pauseLine");
+                    x.coinMargined = b.optBoolean("coinMargined", false);
                     JSONObject g = b.optJSONObject("grid");
                     if (g != null) {
                         x.lower = optD(g, "lower");
@@ -134,6 +144,7 @@ public final class WidgetSnapshot {
                 o.put("dayStartGrids", b.dayStartGrids == null ? JSONObject.NULL : b.dayStartGrids);
                 o.put("gridsToday", b.gridsToday == null ? JSONObject.NULL : b.gridsToday);
                 o.put("pauseLine", b.pauseLine == null ? JSONObject.NULL : b.pauseLine);
+                o.put("coinMargined", b.coinMargined);
                 if (b.lower != null && b.upper != null && b.rows > 0) {
                     JSONObject g = new JSONObject();
                     g.put("lower", b.lower);
@@ -152,10 +163,13 @@ public final class WidgetSnapshot {
         }
     }
 
-    /** Sum of today's grid profit over all bots, or null when none is known. */
+    /** Sum of today's grid profit in USD over all bots, or null when none is known. */
     public Double todayGridProfit() {
         Double sum = null;
-        for (Bot b : bots) if (b.todayProfit != null) sum = (sum == null ? 0 : sum) + b.todayProfit;
+        for (Bot b : bots) {
+            Double usd = b.todayProfitUsd();
+            if (usd != null) sum = (sum == null ? 0 : sum) + usd;
+        }
         return sum;
     }
 

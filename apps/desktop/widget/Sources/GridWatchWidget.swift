@@ -27,10 +27,20 @@ struct BotSnap: Decodable, Identifiable {
     let todayProfit: Double?
     let gridsToday: Double?
     let pauseLine: Double?
+    let coinMargined: Bool?
     let grid: GridInfo?
 
     var name: String { short ?? symbol ?? "Bot" }
     var paused: Bool { status == "paused" }
+    /// Today's grid profit in USD (coin-margined bots earn in the coin, so multiply by price).
+    var todayProfitUsd: Double? {
+        guard let p = todayProfit, p.isFinite else { return nil }
+        if coinMargined == true {
+            guard let px = price, px.isFinite, px > 0 else { return nil }
+            return p * px
+        }
+        return p
+    }
 }
 
 struct Snap: Decodable {
@@ -169,9 +179,9 @@ struct BotRow: View {
             if bot.paused { Text("PAUSED").font(.system(size: 9, weight: .bold)).foregroundStyle(warnColor) }
             Spacer(minLength: 4)
             Text(fmtPrice(bot.price, bot.precision)).font(.system(size: 12).monospacedDigit())
-            Text(fmtSigned(bot.todayProfit))
+            Text(fmtSigned(bot.todayProfitUsd))
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle((bot.todayProfit ?? 0) >= 0 ? upColor : downColor)
+                .foregroundStyle((bot.todayProfitUsd ?? 0) >= 0 ? upColor : downColor)
                 .frame(minWidth: 44, alignment: .trailing)
         }
     }
@@ -236,9 +246,9 @@ struct SmallView: View {
                             .font(.system(size: 17, weight: .semibold).monospacedDigit())
                         Text("grids today").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
-                    Text("\(fmtSigned(b.todayProfit)) today")
+                    Text("\(fmtSigned(b.todayProfitUsd)) today")
                         .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle((b.todayProfit ?? 0) >= 0 ? upColor : downColor)
+                        .foregroundStyle((b.todayProfitUsd ?? 0) >= 0 ? upColor : downColor)
                 }
             } else {
                 Text("GridPilot").font(.system(size: 13, weight: .semibold))

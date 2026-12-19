@@ -1,33 +1,37 @@
-# Privacy
+# Privacy Policy — GridPilot
 
-GridWatch is built so that the person hosting it **cannot** see your Pionex API key, balances,
-bots, positions, fills or actions. This page lists everything that leaves your device.
+**Effective date:** December 18, 2026
+
+GridPilot is a local-first, non-custodial companion app for monitoring and controlling Pionex grid bots. The developer operates **no backend servers**, **no user accounts**, **no analytics**, and **no crash-reporting or advertising SDKs**. We cannot see your Pionex API key, balances, bots, positions, fills, or actions.
+
+## Data collected by the developer
+
+**None.** GridPilot does not collect, transmit, store, sell, or share any personal or financial data with the developer or any third party.
 
 ## What leaves your device
 
-| Where it goes                                                  | What                                                                                                                                                                                                           | When                                        |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| Pionex (`api.pionex.com`, `ws.pionex.com`)                     | Signed requests with your API key (never the secret), market-data requests                                                                                                                                     | Whenever the app or its background job runs |
-| The optional price-alert service (off by default)              | A push endpoint plus public-market rules: symbol + thresholds, or symbol + price level + direction, or symbol + timeframe + Stoch RSI rule, or event categories + importance + lead times (+ optional symbols) | Only if you turn it on in Settings          |
-| Your own relay on `127.0.0.1` (optional, browser version only) | The same signed requests as above, forwarded to Pionex                                                                                                                                                         | Only if you start it yourself               |
+| Destination | What is sent | When |
+| --- | --- | --- |
+| Pionex (`api.pionex.com`, `ws.pionex.com`) | Public market-data requests and HMAC-signed API requests carrying your Pionex API key and request signature (never your API secret) | Whenever you connect an API key and the app or its Android background widget/alert worker runs |
+| Local personal relay (`127.0.0.1`, optional, browser version only) | The same signed requests above, forwarded locally to Pionex to bypass browser CORS | Only if you manually start the local relay on your own computer |
 
-Nothing else. No analytics, no crash reporting, no third-party scripts, no fonts from Google.
-
-## What the price-alert service never receives
-
-Your key, balances, bots, grid levels, positions, PnL or anything about your account. Alerts it
-sends contain only public information (symbol, % move, price). It can never pause or resume a bot.
-It keeps no IP addresses in logs, and a registration expires after 30 days without a refresh.
+Nothing else leaves your device. No third-party scripts, trackers, telemetry, or external font CDNs are loaded.
 
 ## What stays on your device
 
-Your encrypted API secret, settings, snapshots, daily stats, audit log, alert history and resume
-triggers. "Delete all data" in Settings wipes them. Backups are encrypted files you move yourself;
-they never pass through any server.
+* Your encrypted Pionex API key and secret (Android Keystore AES-256-GCM on Android; macOS Keychain via `safeStorage` on macOS; Argon2id + AES-256-GCM envelope on web).
+* App settings, daily snapshots, audit log, alert history, and local resume plans.
+* Android cloud backups and device transfers are explicitly disabled (`allowBackup="false"`, `dataExtractionRules` excludes all app data) so credentials never leave the device.
+* Encrypted settings/plan backups are files you export and move yourself; they are never uploaded to any server.
 
-## The honest caveat
+## Deleting your data
 
-Whoever serves the app's code could, in theory, ship code that behaves differently. Mitigations:
-the code is open source, native builds are signed, build hashes are published, and you can
-self-host. Use a key without Withdraw (Pionex's API has no withdrawals for normal keys) and
-without spot Trade permission.
+Open **Settings → Delete all data** inside GridPilot at any time to wipe your stored API credentials, settings, logs, widget snapshots, and resume plans from the device, or uninstall the app.
+
+## Security & transparency
+
+GridPilot is open source under the MIT licence, enforces a strict endpoint and field allowlist (read-only `GET`s plus Futures Grid `pauseCheck`, `pause`, `resumeCheck`, and `resume`), and never requests or supports withdrawal permissions. GridPilot is an independent project and is not affiliated with or endorsed by Pionex.
+
+## Contact
+
+Questions or privacy inquiries: open an issue or private security advisory at [github.com/travelguy2k/Grid-Bot-Monitor](https://github.com/travelguy2k/Grid-Bot-Monitor).

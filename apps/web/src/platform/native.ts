@@ -86,6 +86,8 @@ export interface WidgetBot {
   grid: { lower: number; upper: number; rows: number; mode: string } | null;
   /** Grid line the bot was paused at (the paused counter's reference), for the widget. */
   pauseLine?: number | null;
+  /** Coin-margined futures grid: gridProfit / todayProfit are in the coin, not USDT. */
+  coinMargined?: boolean;
 }
 
 /** What the background job needs to check Stoch RSI and notify while the app is closed. */

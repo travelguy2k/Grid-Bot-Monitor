@@ -96,6 +96,7 @@ public class RefreshWorker extends Worker {
             }
             b.kind = info.kind;
             b.symbol = info.symbol;
+            b.coinMargined = info.coinMargined;
             if (b.shortName == null || b.shortName.isEmpty()) b.shortName = info.symbol.split("_")[0];
             b.status = info.status;
             if (info.rows > 0) {

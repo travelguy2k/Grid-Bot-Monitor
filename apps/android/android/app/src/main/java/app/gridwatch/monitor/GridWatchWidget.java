@@ -154,8 +154,9 @@ public class GridWatchWidget extends AppWidgetProvider {
         append(sb, b.shortName == null ? b.symbol : b.shortName, GaugeRenderer.TEXT);
         if ("paused".equals(b.status)) append(sb, " PAUSED", GaugeRenderer.WARN);
         if (b.price != null) append(sb, "  " + GaugeRenderer.fmtPrice(b.price, b.precision), GaugeRenderer.MUTED);
-        if (b.todayProfit != null) {
-            append(sb, "  " + money(b.todayProfit, true), b.todayProfit >= 0 ? GaugeRenderer.UP : GaugeRenderer.DOWN);
+        Double todayUsd = b.todayProfitUsd();
+        if (todayUsd != null) {
+            append(sb, "  " + money(todayUsd, true), todayUsd >= 0 ? GaugeRenderer.UP : GaugeRenderer.DOWN);
         }
         return sb;
     }
