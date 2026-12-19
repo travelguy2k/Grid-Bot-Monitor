@@ -126,21 +126,51 @@ export interface LinesAway {
 }
 
 /**
- * The grid line `n` lines away from the price on each side (n = 1 is the next line).
- * A price sitting on a line does not count that line. Triggers sit `margin` of a grid gap past
- * the line, so the line's order has really filled before the trigger fires.
+ * The grid line `n` lines away from the current (nearest) grid line on each side (n = 1 matches
+ * the gauge's buy/sell lines). Triggers sit `margin` of a grid gap past each line: above `upLine`
+ * going up, and below `downLine` going down, so the line's order has really filled before firing.
  */
 export function linesAway(g: GridParams, price: number, n: number, margin = 0.05): LinesAway {
   const none = { downLine: null, upLine: null, down: null, up: null };
   if (!(g.upper > g.lower) || g.rows < 1 || !(price > 0) || !(n >= 1)) return none;
   const steps = Math.round(n);
   const c = gridCoordinate(g, price);
-  const lo = Math.ceil(c - 1e-9) - steps;
-  const hi = Math.floor(c + 1e-9) + steps;
+  const centre = Math.round(c);
+  const lo = centre - steps;
+  const hi = centre + steps;
   const inGrid = (i: number) => i >= 0 && i <= g.rows;
   const downLine = inGrid(lo) ? levelAt(g, lo) : null;
   const upLine = inGrid(hi) ? levelAt(g, hi) : null;
   const down = downLine === null ? null : downLine - margin * Math.abs(levelAt(g, lo + 1) - downLine);
   const up = upLine === null ? null : upLine + margin * Math.abs(upLine - levelAt(g, hi - 1));
   return { downLine, upLine, down, up };
+}
+
+/**
+ * Snap grid trigger prices to `precision` ticks strictly away from each rounded grid line:
+ * `up` is always at least 1 tick above `round(upLine)`, and `down` is always at least 1 tick
+ * below `round(downLine)` so triggers never round back onto or above a downward grid line.
+ */
+export function snapGridTriggers(l: LinesAway, precision: number): LinesAway {
+  const f = Math.pow(10, precision);
+  const tick = Math.pow(10, -precision);
+  let up: number | null = null;
+  if (l.up !== null && l.upLine !== null) {
+    const upGrid = roundToPrecision(l.upLine, precision);
+    const upCeil = Math.ceil(l.up * f - 1e-9) / f;
+    up = roundToPrecision(Math.max(upCeil, upGrid + tick), precision);
+  }
+  let down: number | null = null;
+  if (l.down !== null && l.downLine !== null) {
+    const downGrid = roundToPrecision(l.downLine, precision);
+    const downFloor = Math.floor(l.down * f + 1e-9) / f;
+    const raw = Math.min(downFloor, downGrid - tick);
+    down = raw > 0 ? roundToPrecision(raw, precision) : null;
+  }
+  return {
+    up,
+    down,
+    upLine: up === null ? null : l.upLine,
+    downLine: down === null ? null : l.downLine,
+  };
 }

@@ -5,6 +5,7 @@ import {
   averages,
   describeCondition,
   nextLines,
+  snapGridTriggers,
   summarizePlan,
   type Timeframe,
 } from '@gridwatch/core';
@@ -431,7 +432,10 @@ function ResumeSheet({ botId }: { botId: string }) {
   const prec = v.pricePrecision;
   const moved =
     v.pausePriceLocal && v.price ? ((v.price - v.pausePriceLocal) / v.pausePriceLocal) * 100 : null;
-  const next = 'grid' in v.detail && v.price ? nextLines(v.detail.grid, v.price, 'adjacent') : null;
+  const next =
+    'grid' in v.detail && v.price
+      ? snapGridTriggers(nextLines(v.detail.grid, v.price, 'adjacent'), prec)
+      : null;
   return (
     <BottomSheet open onClose={close} title={`Resume ${short(v.detail.symbol)}`} testId="resume-sheet">
       <div className="space-y-3">

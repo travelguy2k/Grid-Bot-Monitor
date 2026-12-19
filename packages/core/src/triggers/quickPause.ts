@@ -1,5 +1,5 @@
 import type { Direction, GridParams, QuickPauseOffset } from '../types/index.js';
-import { linesAway, roundToPrecision } from '../grid/levels.js';
+import { linesAway, roundToPrecision, snapGridTriggers } from '../grid/levels.js';
 
 export interface QuickPauseDefault {
   offset: QuickPauseOffset;
@@ -90,17 +90,14 @@ function gridLevels(
     throw new QuickPauseError("This bot's grid isn't known yet.");
   if (!Number.isInteger(n) || n < 1) throw new QuickPauseError('Pick a whole number of grids, 1 or more.');
   if (n > MAX_GRID_PAUSE) throw new QuickPauseError(`At most ${MAX_GRID_PAUSE} grids.`);
-  const l = linesAway(grid, reference, n, GRID_PAUSE_MARGIN);
-  const f = Math.pow(10, pricePrecision);
-  // Round away from the line, so the trigger never lands back on it.
-  const upRaw = direction === 'down' || l.up === null ? null : Math.ceil(l.up * f - 1e-9) / f;
-  const downRaw = direction === 'up' || l.down === null ? null : Math.floor(l.down * f + 1e-9) / f;
-  const up = upRaw !== null ? roundToPrecision(upRaw, pricePrecision) : null;
-  const down = downRaw !== null && downRaw > 0 ? roundToPrecision(downRaw, pricePrecision) : null;
+  const raw = linesAway(grid, reference, n, GRID_PAUSE_MARGIN);
+  const l = snapGridTriggers(raw, pricePrecision);
+  const up = direction === 'down' ? null : l.up;
+  const down = direction === 'up' ? null : l.down;
   const warnings: string[] = [];
-  if (direction !== 'down' && l.upLine === null)
+  if (direction !== 'down' && raw.upLine === null)
     warnings.push(`There aren't ${n} grid lines above the price, so there's no up level.`);
-  if (direction !== 'up' && l.downLine === null)
+  if (direction !== 'up' && raw.downLine === null)
     warnings.push(`There aren't ${n} grid lines below the price, so there's no down level.`);
   if (up === null && down === null) throw new QuickPauseError(`The grid doesn't have ${n} lines that way.`);
   return {

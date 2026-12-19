@@ -57,12 +57,13 @@ describe('Quick Pause offsets', () => {
   // Grid 2.00–3.00 in 10 rows: lines every 0.10.
   const grid = { lower: 2, upper: 3, rows: 10, mode: 'arithmetic' as const };
 
-  it('grids: Instant (1) is just past the next line each way', () => {
+  it('grids: Next line (1) is just past the buy/sell line each way from current grid', () => {
+    // At 2.43, nearest/current grid line is 2.40 -> 1 grid up is 2.50 (trigger 2.505), 1 grid down is 2.30 (trigger 2.295).
     const l = quickPauseLevels(2.43, { kind: 'grids', value: 1 }, 'either', 4, grid);
-    expect(l).toMatchObject({ up: 2.505, down: 2.395, upLine: 2.5, downLine: 2.4 });
+    expect(l).toMatchObject({ up: 2.505, down: 2.295, upLine: 2.5, downLine: 2.3 });
   });
 
-  it('grids: counts lines passed, not the line price sits on', () => {
+  it('grids: counts full grids from the current line in both directions', () => {
     const l = quickPauseLevels(2.5, { kind: 'grids', value: 2 }, 'either', 4, grid);
     expect(l).toMatchObject({ up: 2.705, down: 2.295, upLine: 2.7, downLine: 2.3 });
   });
@@ -73,10 +74,21 @@ describe('Quick Pause offsets', () => {
     expect(l.down).toBeNull();
   });
 
+  it('grids: going down is always strictly below the rounded grid line, even on tight grids', () => {
+    const tight = { lower: 10, upper: 20, rows: 300, mode: 'geometric' as const };
+    for (const ref of [12.345, 14.567, 17.891]) {
+      const l = quickPauseLevels(ref, { kind: 'grids', value: 5 }, 'either', 2, tight);
+      const upShown = Number(l.upLine!.toFixed(2));
+      const downShown = Number(l.downLine!.toFixed(2));
+      expect(l.up!).toBeGreaterThan(upShown);
+      expect(l.down!).toBeLessThan(downShown);
+    }
+  });
+
   it('grids: drops a side with too few lines and refuses when none is left', () => {
     const l = quickPauseLevels(2.83, { kind: 'grids', value: 5 }, 'either', 4, grid);
     expect(l.up).toBeNull();
-    expect(l.down).toBe(2.395);
+    expect(l.down).toBe(2.295);
     expect(l.warnings[0]).toMatch(/above the price/);
     expect(() => quickPauseLevels(2.83, { kind: 'grids', value: 5 }, 'up', 4, grid)).toThrow(QuickPauseError);
     expect(() => quickPauseLevels(2.43, { kind: 'grids', value: 2 }, 'up', 4)).toThrow(/grid/);

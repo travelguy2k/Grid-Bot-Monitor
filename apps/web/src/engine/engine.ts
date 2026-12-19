@@ -23,6 +23,7 @@ import {
   quickPauseLevels,
   readStochRsi,
   smartDefaultCondition,
+  snapGridTriggers,
   startOfDay,
   type AlertRecord,
   type AlertType,
@@ -1491,7 +1492,7 @@ export class Engine {
     const v = this.store.get().bots[botId];
     if (!v || !('grid' in v.detail) || !v.price) return null;
     const n = Math.min(50, Math.max(1, Math.round(grids)));
-    return n === 1 ? nextLines(v.detail.grid, v.price, 'gauge') : linesAway(v.detail.grid, v.price, n, 0.05);
+    return snapGridTriggers(linesAway(v.detail.grid, v.price, n, 0.05), v.pricePrecision);
   }
 
   linePauseDefault(botId: string): LinePauseDefault {
@@ -1591,7 +1592,7 @@ export class Engine {
     const v = this.store.get().bots[botId];
     if (!v || v.detail.kind !== 'futures_grid' || !v.price)
       return { ok: false, message: 'No live price yet.' };
-    const n = nextLines(v.detail.grid, v.price, 'adjacent');
+    const n = snapGridTriggers(nextLines(v.detail.grid, v.price, 'adjacent'), v.pricePrecision);
     if (n.up === null && n.down === null) return { ok: false, message: 'Price is outside the grid.' };
     const plan = this.basePlan(
       botId,
