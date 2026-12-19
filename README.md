@@ -14,12 +14,14 @@ click **Open Anyway** next to GridWatch, then confirm. After that it opens norma
 keeps GridWatch watching in the Dock; quit with ⌘Q. The key is kept encrypted with your Mac's Keychain,
 and Touch ID is asked before pause or resume.
 
-- Use a **read-only** Pionex API key, and never enable Withdraw.
+- Start with a **read-only** Pionex API key (`Enable reading` + `Bot reading`) for monitoring, or enable **Bot trading** to pause and resume Futures Grid bots. Never enable **Withdraw**.
 - Your key stays encrypted on your phone or Mac and goes only to Pionex. No accounts, no analytics.
 - Not affiliated with Pionex. Not financial advice; use at your own risk.
 
-> Status: **Phase 2 done**: the shared `core` package and the phone-first web app (demo mode, or your
-> real key through the personal relay). Next: Phase 3, the optional push service. Name "GridWatch" is a placeholder in `packages/core/src/config.ts`.
+> Status: **v0.1.18** — shared `core` package, phone-first web app, Android app (Capacitor +
+> 15-minute background refresh, home-screen widgets, and phone/watch alerts), and macOS app
+> (Electron + Keychain + Touch ID + WidgetKit desktop widget). Name "GridWatch" is a placeholder in
+> `packages/core/src/config.ts`.
 
 ## Trust model in one paragraph
 
@@ -49,9 +51,10 @@ Full report: [`phase0/PHASE0-REPORT.md`](phase0/PHASE0-REPORT.md).
 packages/core     platform-neutral TypeScript: Pionex client, signing, allowlist, grid maths,
                   gauge model, spike detector, Stoch RSI, triggers, stats, events, mock Pionex
 tools/personal-relay   optional localhost-only relay for the browser version (Node 22, no deps)
-apps/web          phone-first PWA: React 19, Vite, Tailwind v4 (Phase 2)
-apps/             push-service (Phase 3), android (Phase 5), macos (Phase 6) to come
-deploy/           local, Hostinger VPS and self-host bundles (Phase 4)
+apps/web          phone-first PWA: React 19, Vite, Tailwind v4
+apps/android      Capacitor Android shell, Keystore vault, background worker, widgets & watch alerts
+apps/desktop      Electron macOS app (Keychain, Touch ID, direct Pionex transport) + SwiftUI widget
+deploy/           local, Hostinger VPS and self-host bundles (planned)
 phase0/           Pionex API findings and the CORS test page
 ```
 

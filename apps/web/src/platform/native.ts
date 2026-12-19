@@ -49,7 +49,7 @@ export function isNative(): boolean {
 export function nativeTransport(): Transport {
   return {
     async request(req: HttpRequest): Promise<HttpResponse> {
-      if (!isAllowedUrl(req.method, req.url)) throw new Error(`Blocked: ${req.method} ${req.url}`);
+      if (!isAllowedUrl(req.method, req.url, req.body)) throw new Error(`Blocked: ${req.method} ${req.url}`);
       if (desktop) return desktop.request(req);
       const res = await CapacitorHttp.request({
         method: req.method,

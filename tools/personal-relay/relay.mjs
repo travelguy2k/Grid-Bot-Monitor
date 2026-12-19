@@ -35,6 +35,7 @@ const HOST = '127.0.0.1';
 const UPSTREAM = 'https://api.pionex.com';
 const WS_PUBLIC = 'wss://ws.pionex.com/wsPub';
 const SYMBOL = /^[A-Z0-9]{1,20}_[A-Z0-9]{1,10}(_PERP)?$/;
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
 
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin', ORIGIN);
@@ -55,6 +56,19 @@ export function isAllowed(method, path) {
   if (method === 'GET') return allow.get.includes(path);
   if (method === 'POST') return allow.post.includes(path);
   return false;
+}
+
+export function isAllowedBody(path, rawBody) {
+  const fields = allow.postFields?.[path];
+  if (!fields || typeof rawBody !== 'string') return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  return Object.keys(parsed).every((k) => fields.includes(k));
 }
 
 async function readBody(req, limit = 4096) {
@@ -113,6 +127,8 @@ function stream(req, res, symbol) {
 
 export function createRelay() {
   return createServer(async (req, res) => {
+    const host = req.headers.host;
+    if (host && !LOCAL_HOST.test(host)) return deny(res, 403, `Host ${host} is not allowed`);
     const origin = req.headers.origin;
     if (origin && origin !== ORIGIN)
       return deny(res, 403, `Origin ${origin} is not allowed. Start the relay with --origin ${origin}`);
@@ -141,6 +157,8 @@ export function createRelay() {
       for (const h of ['pionex-key', 'pionex-signature', 'content-type'])
         if (req.headers[h]) headers[h] = req.headers[h];
       const body = req.method === 'POST' ? await readBody(req) : undefined;
+      if (req.method === 'POST' && !isAllowedBody(url.pathname, body))
+        return deny(res, 403, `POST ${url.pathname} body is not on the GridWatch allowlist`);
       const upstream = await fetch(`${UPSTREAM}${url.pathname}${url.search}`, {
         method: req.method,
         headers,

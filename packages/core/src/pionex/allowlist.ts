@@ -78,11 +78,23 @@ export function assertAllowed(method: string, path: string, body?: Record<string
   throw new EndpointNotAllowedError(method, path);
 }
 
-export function isAllowedUrl(method: string, url: string): boolean {
+export function isAllowedUrl(method: string, url: string, rawBody?: string): boolean {
   const m = /^https:\/\/api\.pionex\.com(\/[^?#]*)(\?[^#]*)?$/.exec(url);
   if (!m || !m[1]) return false;
   try {
-    assertAllowed(method, m[1], method === 'POST' ? {} : undefined);
+    let body: Record<string, unknown> | undefined;
+    if (method === 'POST') {
+      if (rawBody === undefined) {
+        body = {};
+      } else {
+        const parsed: unknown = JSON.parse(rawBody);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+        body = parsed as Record<string, unknown>;
+      }
+    } else if (rawBody !== undefined) {
+      return false;
+    }
+    assertAllowed(method, m[1], body);
     return true;
   } catch {
     return false;

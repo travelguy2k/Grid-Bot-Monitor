@@ -8,7 +8,9 @@ import {
   SpikeDetector,
   StochConditionTracker,
   TIMEFRAME_MS,
+  WATCH_GAP_MS,
   applySnapshot,
+  crossedDuringGap,
   dayKey,
   detectCapabilities,
   evaluatePlan,
@@ -25,6 +27,7 @@ import {
   type AlertType,
   type AuditEntry,
   type BotDetail,
+  type BotSummary,
   type Capabilities,
   type CrossingEvent,
   type DailyStatsRow,
@@ -79,6 +82,12 @@ export interface PlanRuntime {
   stoch: StochConditionTracker | null;
   status: 'pionex' | 'watching' | 'asking' | 'fired' | 'failed';
   note: string | null;
+  /** Start of an unwatched gap (> WATCH_GAP_MS), held until gap candles and missed timers are evaluated. */
+  gapSince?: number | null;
+  /** True while fetching gap candles to check whether a device-side price level crossed while unwatched. */
+  checkingGap?: boolean;
+  /** True if a device-side price level was crossed during an unwatched gap. */
+  crossedWhileUnwatched?: boolean;
 }
 
 export interface ArmedPause {
@@ -220,6 +229,7 @@ export class Engine {
   private timers: number[] = [];
   private cleanups: (() => void)[] = [];
   private sources: EventSource[] = [];
+  private sourceSymbols = new Set<string>();
   private spikes = new Map<string, SpikeDetector>();
   private crossers = new Map<string, CrossingTracker>();
   private candles = new Map<string, Record<Timeframe, CandleBuilder>>();
@@ -230,6 +240,8 @@ export class Engine {
   private stochAlertState = new Map<string, StochAlertState>();
   private dedupe = new AlertDeduper();
   private lastWatchedAt = Date.now();
+  private savedLastWatchedAt: number | null = null;
+  private lastBotListAt = 0;
   private plansStore: Record<string, { plan: ResumePlan; pausedAt: number }> = {};
   private polling = false;
 
@@ -282,6 +294,7 @@ export class Engine {
     this.cleanups = [];
     for (const s of this.sources) s.close();
     this.sources = [];
+    this.sourceSymbols.clear();
     this.client = null;
     this.controller = null;
   }
@@ -330,6 +343,7 @@ export class Engine {
         return;
       }
       if (this.store.get().error?.startsWith("Couldn't load your bots")) this.store.set({ error: null });
+      this.lastBotListAt = Date.now();
       const order = bots.map((b) => b.id);
       const views: Record<string, BotView> = {};
       for (const b of bots) {
@@ -341,30 +355,7 @@ export class Engine {
           b.id,
           dayKey(Date.now() - 86_400_000, this.store.get().settings.dayBoundary, TZ),
         );
-        views[b.id] = {
-          detail: { ...b, controllable: false } as BotDetail,
-          price: null,
-          prevPrice: null,
-          mark: null,
-          price15mAgo: null,
-          move5m: null,
-          crossing: null,
-          stoch: { '5m': null, '15m': null, '1h': null },
-          nextClose: { '5m': 0, '15m': 0, '1h': 0 },
-          today,
-          yesterday,
-          plan: null,
-          pausedAt: null,
-          pausePriceLocal: null,
-          pauseRecord: null,
-          armedPause: null,
-          pending: null,
-          lastError: null,
-          updatedAt: 0,
-          pricePrecision: 4,
-          fundingRate: null,
-          nextFundingTime: null,
-        };
+        views[b.id] = this.makeBotView(b, today, yesterday);
       }
       this.store.set({ bots: views, order });
       // Phone app: today's start figures from the background job, for days the app opens late.
@@ -411,9 +402,41 @@ export class Engine {
     const alerts = (await d.getAllFromIndex('alerts', 'ts', IDBKeyRange.lowerBound(since))).reverse();
     const equityHistory = await d.getAll('equity', IDBKeyRange.lowerBound(since));
     this.plansStore = (await kvGet<typeof this.plansStore>('plans')) ?? {};
+    this.savedLastWatchedAt = (await kvGet<number>('lastWatchedAt')) ?? null;
     const dd = await kvGet<Record<string, number>>('dedupe');
     if (dd) this.dedupe.import(dd);
     this.store.set({ audit, alerts, equityHistory, pauseHistory: [...this.pauseHistory.list] });
+  }
+
+  private makeBotView(
+    b: BotSummary,
+    today: DailyStatsRow | null,
+    yesterday: DailyStatsRow | null,
+  ): BotView {
+    return {
+      detail: { ...b, controllable: false } as BotDetail,
+      price: null,
+      prevPrice: null,
+      mark: null,
+      price15mAgo: null,
+      move5m: null,
+      crossing: null,
+      stoch: { '5m': null, '15m': null, '1h': null },
+      nextClose: { '5m': 0, '15m': 0, '1h': 0 },
+      today,
+      yesterday,
+      plan: null,
+      pausedAt: null,
+      pausePriceLocal: null,
+      pauseRecord: null,
+      armedPause: null,
+      pending: null,
+      lastError: null,
+      updatedAt: 0,
+      pricePrecision: 4,
+      fundingRate: null,
+      nextFundingTime: null,
+    };
   }
 
   private async loadDaily(botId: string, day: string): Promise<DailyStatsRow | null> {
@@ -438,43 +461,48 @@ export class Engine {
     return [...new Set(s.order.map((id) => s.bots[id]!.detail.symbol))];
   }
 
-  private startFeeds(): void {
-    const symbols = this.symbols();
+  private ensureSymbolFeeds(symbols: string[]): void {
+    const base = this.store.get().settings.relayUrl.replace(/\/$/, '');
     for (const sym of symbols) {
-      this.spikes.set(sym, new SpikeDetector(sym, this.spikeThresholds(sym)));
-      void this.seedCandles(sym);
+      if (!this.spikes.has(sym)) {
+        this.spikes.set(sym, new SpikeDetector(sym, this.spikeThresholds(sym)));
+        void this.seedCandles(sym);
+      }
+      if (!this.mock && !isNative() && !this.sourceSymbols.has(sym)) {
+        this.sourceSymbols.add(sym);
+        const es = new EventSource(`${base}/stream?symbol=${encodeURIComponent(sym)}`);
+        es.onmessage = (e) => {
+          try {
+            const m = JSON.parse(e.data as string) as {
+              topic?: string;
+              data?: { price: string; timestamp: number }[];
+            };
+            if (m.topic !== 'TRADE' || !m.data?.length) return;
+            const latest = m.data[0]!;
+            this.onTrade(sym, Number(latest.price), latest.timestamp);
+          } catch {
+            /* ignore malformed */
+          }
+        };
+        this.sources.push(es);
+      }
     }
+  }
+
+  private startFeeds(): void {
+    this.ensureSymbolFeeds(this.symbols());
     if (this.mock) {
       const mock = this.mock;
       this.timers.push(
         window.setInterval(() => {
           mock.advance(Date.now() - mock.clock.now());
-          for (const sym of symbols) this.onTrade(sym, mock.price(sym), Date.now());
+          for (const sym of this.symbols()) this.onTrade(sym, mock.price(sym), Date.now());
         }, 1_000),
       );
       return;
     }
     if (isNative()) {
-      this.startPolledFeed(symbols);
-      return;
-    }
-    const base = this.store.get().settings.relayUrl.replace(/\/$/, '');
-    for (const sym of symbols) {
-      const es = new EventSource(`${base}/stream?symbol=${encodeURIComponent(sym)}`);
-      es.onmessage = (e) => {
-        try {
-          const m = JSON.parse(e.data as string) as {
-            topic?: string;
-            data?: { price: string; timestamp: number }[];
-          };
-          if (m.topic !== 'TRADE' || !m.data?.length) return;
-          const latest = m.data[0]!;
-          this.onTrade(sym, Number(latest.price), latest.timestamp);
-        } catch {
-          /* ignore malformed */
-        }
-      };
-      this.sources.push(es);
+      this.startPolledFeed();
     }
   }
 
@@ -483,12 +511,12 @@ export class Engine {
    * seconds (price, grid crossings, the forming candle), and re-load all candles every minute so
    * Stoch RSI and MACD use Pionex's own closes. Paused while the app is in the background.
    */
-  private startPolledFeed(symbols: string[]): void {
+  private startPolledFeed(): void {
     // The Mac app keeps watching with its window hidden; the phone app pauses in the background.
     const visible = () => isDesktop() || document.visibilityState === 'visible';
     const poll = async () => {
       if (!this.client || !visible()) return;
-      for (const sym of symbols) {
+      for (const sym of this.symbols()) {
         try {
           const k = await this.client.klines(sym, '1m', 2);
           const last = k[k.length - 1];
@@ -499,7 +527,7 @@ export class Engine {
       }
     };
     const resync = () => {
-      if (visible()) for (const sym of symbols) void this.seedCandles(sym);
+      if (visible()) for (const sym of this.symbols()) void this.seedCandles(sym);
     };
     void poll();
     this.timers.push(window.setInterval(() => void poll(), 5_000));
@@ -535,8 +563,10 @@ export class Engine {
 
   private onTrade(sym: string, price: number, ts: number): void {
     if (!Number.isFinite(price) || price <= 0) return;
+    const now = Date.now();
+    this.handleWatchGap(now);
     this.livePrice.set(sym, { price, ts });
-    this.lastWatchedAt = Date.now();
+    this.lastWatchedAt = now;
     const builders = this.candles.get(sym);
     let closed1m = null;
     if (builders) {
@@ -661,6 +691,79 @@ export class Engine {
     this.patchBots((v) => (v.detail.symbol === sym ? { stoch: readings, nextClose } : {}));
   }
 
+  private handleWatchGap(now: number): void {
+    const gapFrom = this.lastWatchedAt;
+    if (now - gapFrom <= WATCH_GAP_MS) return;
+    const s = this.store.get();
+    const toCheck = new Set<string>();
+    for (const id of s.order) {
+      const v = s.bots[id]!;
+      const rt = v.plan;
+      if (!rt || rt.status !== 'watching' || v.detail.status !== 'paused') continue;
+      rt.gapSince = rt.gapSince != null ? Math.min(rt.gapSince, gapFrom) : gapFrom;
+      if (rt.plan.price && rt.plan.price.executor === 'device') {
+        rt.checkingGap = true;
+        toCheck.add(v.detail.symbol);
+      }
+      this.patchBot(id, { plan: { ...rt } });
+    }
+    for (const sym of toCheck) void this.checkGapCandles(sym, gapFrom, now);
+  }
+
+  private async checkGapCandles(sym: string, gapFrom: number, gapTo: number): Promise<void> {
+    const client = this.client;
+    let candles = this.candles.get(sym)?.['1m']?.series ?? [];
+    if (client) {
+      try {
+        const mins = Math.min(500, Math.max(5, Math.ceil((gapTo - gapFrom) / 60_000) + 5));
+        candles = await client.klines(sym, '1m', mins);
+      } catch {
+        /* fall back to locally cached 1m candles */
+      }
+    }
+    const gapCandles = candles.filter((c) => c.openTime + 60_000 >= gapFrom && c.openTime <= gapTo);
+    const s = this.store.get();
+    for (const id of s.order) {
+      const v = s.bots[id]!;
+      const rt = v.plan;
+      if (v.detail.symbol !== sym || !rt || rt.status !== 'watching' || !rt.plan.price) continue;
+      const crossed = crossedDuringGap(rt.plan.price.up, rt.plan.price.down, gapCandles) !== null;
+      rt.checkingGap = false;
+      if (crossed) rt.crossedWhileUnwatched = true;
+      this.patchBot(id, { plan: { ...rt } });
+    }
+  }
+
+  private async syncBotList(): Promise<void> {
+    if (!this.client || Date.now() - this.lastBotListAt < 60_000) return;
+    this.lastBotListAt = Date.now();
+    try {
+      const listed = await this.client.listBots();
+      const s = this.store.get();
+      const added: BotSummary[] = [];
+      for (const b of listed) {
+        if (!s.bots[b.id]) added.push(b);
+      }
+      if (!added.length) return;
+      const now = Date.now();
+      const boundary = s.settings.dayBoundary;
+      const newViews: Record<string, BotView> = {};
+      for (const b of added) {
+        const today = await this.loadDaily(b.id, dayKey(now, boundary, TZ));
+        const yesterday = await this.loadDaily(b.id, dayKey(now - 86_400_000, boundary, TZ));
+        newViews[b.id] = this.makeBotView(b, today, yesterday);
+      }
+      this.store.set((cur) => ({
+        bots: { ...cur.bots, ...newViews },
+        order: [...cur.order, ...added.map((b) => b.id).filter((id) => !cur.order.includes(id))],
+      }));
+      this.ensureSymbolFeeds([...new Set(added.map((b) => b.symbol))]);
+      void this.loadSymbols();
+    } catch {
+      /* keep current bot list until next sync */
+    }
+  }
+
   // ------------------------------------------------------------------ polling
 
   private async poll(): Promise<void> {
@@ -668,6 +771,7 @@ export class Engine {
     this.polling = true;
     const client = this.client;
     try {
+      await this.syncBotList();
       const s = this.store.get();
       // 'unknown' still allows controls: every pause/resume runs Pionex's dry-run check first.
       const canControl = s.caps?.botControl !== 'no';
@@ -1032,6 +1136,7 @@ export class Engine {
       this.store.set({ equityHistory: [...s.equityHistory, p].slice(-50_000) });
     }
     await kvSet('dedupe', this.dedupe.export());
+    await kvSet('lastWatchedAt', this.lastWatchedAt);
   }
 
   // ------------------------------------------------------------------ 1 s tick: stoch, plans, staleness
@@ -1054,14 +1159,20 @@ export class Engine {
       const v = s.bots[id]!;
       const rt = v.plan;
       if (!rt || rt.status !== 'watching' || v.detail.status !== 'paused') continue;
+      // Wait for gap-candle verification after sleep/disconnect before auto-resuming.
+      if (rt.checkingGap) continue;
+      const now = Date.now();
       const decision = evaluatePlan(rt.plan, {
-        now: Date.now(),
+        now,
         pausedAt: rt.pausedAt,
         priceSatisfied: rt.priceWatcher?.satisfied ?? false,
         stochSatisfied: rt.stoch?.satisfied ?? false,
-        lastWatchedAt: this.lastWatchedAt,
-        crossedWhileUnwatched: false,
+        lastWatchedAt: rt.gapSince ?? this.lastWatchedAt,
+        crossedWhileUnwatched: rt.crossedWhileUnwatched ?? false,
       });
+      if (rt.gapSince != null && !rt.crossedWhileUnwatched && decision.action === 'wait') {
+        rt.gapSince = null;
+      }
       if (decision.action === 'resume') void this.fireResume(id, decision.reason);
       else if (decision.action === 'ask' || decision.action === 'notify_missed') {
         rt.status = 'asking';
@@ -1489,6 +1600,12 @@ export class Engine {
   }
 
   private async restorePlans(): Promise<void> {
+    const now = Date.now();
+    const gapFrom =
+      this.savedLastWatchedAt !== null && now - this.savedLastWatchedAt > WATCH_GAP_MS
+        ? this.savedLastWatchedAt
+        : null;
+    const toCheck = new Set<string>();
     for (const [id, p] of Object.entries(this.plansStore)) {
       const v = this.store.get().bots[id];
       if (!v || v.detail.status !== 'paused') {
@@ -1497,9 +1614,19 @@ export class Engine {
       }
       const rt = this.runtimeFor(p.plan, p.pausedAt);
       // The app was closed: anything due while closed must ask, never resume late.
-      if (rt.status === 'watching') rt.note = 'Watching resumed when the app opened.';
+      if (rt.status === 'watching') {
+        rt.note = 'Watching resumed when the app opened.';
+        if (gapFrom !== null) {
+          rt.gapSince = gapFrom;
+          if (rt.plan.price && rt.plan.price.executor === 'device') {
+            rt.checkingGap = true;
+            toCheck.add(v.detail.symbol);
+          }
+        }
+      }
       this.patchBot(id, { plan: rt, pausedAt: p.pausedAt });
     }
+    for (const sym of toCheck) void this.checkGapCandles(sym, gapFrom!, now);
     await kvSet('plans', this.plansStore);
   }
 

@@ -258,13 +258,18 @@ export class PauseController {
  * priced in coin per USDT. A shown "resume above P" is the contract falling below 1/P, so the
  * two sides swap and each price is inverted before it goes to Pionex.
  */
-export function toContractTriggers<T extends { triggerUp?: number | null; triggerDown?: number | null }>(
-  bot: Pick<FuturesGridDetail, 'coinMargined'>,
-  opts: T,
-): T {
+export function toContractTriggers<
+  T extends { triggerUp?: number | null; triggerDown?: number | null; pricePrecision?: number },
+>(bot: Pick<FuturesGridDetail, 'coinMargined'>, opts: T): T {
   if (!bot.coinMargined) return opts;
   const inv = (x: number | null | undefined): number | null => (x && x > 0 ? 1 / x : null);
-  return { ...opts, triggerUp: inv(opts.triggerDown), triggerDown: inv(opts.triggerUp) };
+  return {
+    ...opts,
+    triggerUp: inv(opts.triggerDown),
+    triggerDown: inv(opts.triggerUp),
+    // Inverted contract prices (e.g. 1 / 90000 BTC ≈ 0.00001111) need 8 decimals, never USDT display precision.
+    pricePrecision: 8,
+  };
 }
 
 function errorText(e: unknown): string {

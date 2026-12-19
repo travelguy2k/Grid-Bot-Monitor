@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_GET_PATHS,
+  ALLOWED_POST_FIELDS,
   ALLOWED_POST_PATHS,
   EndpointNotAllowedError,
   PionexClient,
@@ -71,11 +72,36 @@ describe('endpoint allowlist', () => {
     ).not.toThrow();
   });
 
-  it('blocks path tricks', () => {
+  it('blocks path tricks and disallowed POST bodies in isAllowedUrl', () => {
     expect(() => assertAllowed('POST', '/api/v1/bot/orders/futuresGrid/pause/../cancel', {})).toThrow();
     expect(() => assertAllowed('GET', '/api/v1/bot/orders?x=1')).toThrow();
     expect(isAllowedUrl('GET', 'https://evil.example/api/v1/bot/orders')).toBe(false);
     expect(isAllowedUrl('GET', 'https://api.pionex.com/api/v1/bot/orders?timestamp=1')).toBe(true);
+    expect(isAllowedUrl('GET', 'https://api.pionex.com/api/v1/bot/orders?timestamp=1', '{}')).toBe(false);
+    expect(
+      isAllowedUrl(
+        'POST',
+        'https://api.pionex.com/api/v1/bot/orders/futuresGrid/pause?timestamp=1',
+        '{"buOrderId":"1","mode":"immediate"}',
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedUrl(
+        'POST',
+        'https://api.pionex.com/api/v1/bot/orders/futuresGrid/pause?timestamp=1',
+        '{"buOrderId":"1","closeSellModel":"TO_USDT"}',
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedUrl(
+        'POST',
+        'https://api.pionex.com/api/v1/bot/orders/futuresGrid/pause?timestamp=1',
+        'not-json',
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedUrl('POST', 'https://api.pionex.com/api/v1/bot/orders/futuresGrid/pause?timestamp=1', '[]'),
+    ).toBe(false);
   });
 
   it('client throws before the transport is called', async () => {
@@ -117,8 +143,14 @@ describe('personal relay allowlist', () => {
   it('matches the core allowlist exactly', () => {
     const relay = JSON.parse(
       readFileSync(join(__dirname, '../../../tools/personal-relay/allowlist.json'), 'utf8'),
-    ) as { get: string[]; post: string[] };
+    ) as { get: string[]; post: string[]; postFields: Record<string, string[]> };
     expect([...relay.get].sort()).toEqual([...ALLOWED_GET_PATHS].sort());
     expect([...relay.post].sort()).toEqual([...ALLOWED_POST_PATHS].sort());
+    expect(Object.keys(relay.postFields).sort()).toEqual(Object.keys(ALLOWED_POST_FIELDS).sort());
+    for (const path of ALLOWED_POST_PATHS) {
+      expect([...(relay.postFields[path] ?? [])].sort()).toEqual(
+        [...(ALLOWED_POST_FIELDS[path] ?? [])].sort(),
+      );
+    }
   });
 });

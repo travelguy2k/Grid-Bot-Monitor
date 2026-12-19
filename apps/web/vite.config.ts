@@ -106,7 +106,12 @@ export default defineConfig(({ mode }) => {
         workbox: { globPatterns: ['**/*.{js,css,html,svg,woff2,wasm}'], navigateFallback: 'index.html' },
       }),
     ],
-    build: { target: 'es2022', sourcemap: true, assetsInlineLimit: 0, chunkSizeWarningLimit: 800 },
+    build: {
+      target: 'es2022',
+      sourcemap: env.VITE_SOURCEMAP === 'true',
+      assetsInlineLimit: 0,
+      chunkSizeWarningLimit: 800,
+    },
     server: { port: 5173, strictPort: true },
     preview: { port: 5173, strictPort: true },
   };

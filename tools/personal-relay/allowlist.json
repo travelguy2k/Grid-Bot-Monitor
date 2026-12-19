@@ -21,5 +21,28 @@
     "/api/v1/bot/orders/futuresGrid/pause",
     "/api/v1/bot/orders/futuresGrid/resumeCheck",
     "/api/v1/bot/orders/futuresGrid/resume"
-  ]
+  ],
+  "postFields": {
+    "/api/v1/bot/orders/futuresGrid/pauseCheck": [
+      "buOrderId",
+      "mode",
+      "triggerPausePriceUp",
+      "triggerPausePriceDown"
+    ],
+    "/api/v1/bot/orders/futuresGrid/pause": [
+      "buOrderId",
+      "mode",
+      "stopProfitEnabled",
+      "stopLossEnabled",
+      "triggerPausePriceUp",
+      "triggerPausePriceDown"
+    ],
+    "/api/v1/bot/orders/futuresGrid/resumeCheck": ["buOrderId"],
+    "/api/v1/bot/orders/futuresGrid/resume": [
+      "buOrderId",
+      "triggerResumePriceUp",
+      "triggerResumePriceDown",
+      "isResumeImmediate"
+    ]
+  }
 }

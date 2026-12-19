@@ -79,7 +79,12 @@ interface HttpRequest {
 }
 
 handle('request', async (req: HttpRequest) => {
-  if (!req || typeof req.url !== 'string' || !isAllowedUrl(req.method, req.url)) {
+  if (
+    !req ||
+    typeof req.url !== 'string' ||
+    (req.method === 'POST' && typeof req.body !== 'string') ||
+    !isAllowedUrl(req.method, req.url, req.method === 'POST' ? req.body : undefined)
+  ) {
     void log(`blocked ${req?.method} ${pathOnly(req?.url ?? '')}`);
     throw new Error(`Blocked: ${req?.method} ${pathOnly(req?.url ?? '')}`);
   }
