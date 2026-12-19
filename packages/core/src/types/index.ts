@@ -172,7 +172,9 @@ export interface Capabilities {
 
 // ---------------------------------------------------------------- triggers
 
-export type QuickPauseOffset = { kind: 'abs'; value: number } | { kind: 'pct'; value: number };
+/** `grids`: resume once price has passed this many grid lines (1 = the next line), just past the line. */
+export type QuickPauseOffset =
+  { kind: 'abs'; value: number } | { kind: 'pct'; value: number } | { kind: 'grids'; value: number };
 export type Direction = 'up' | 'down' | 'either';
 
 export type AntiWick = { mode: 'none' } | { mode: 'hold'; ms: number } | { mode: 'candle_close_1m' };

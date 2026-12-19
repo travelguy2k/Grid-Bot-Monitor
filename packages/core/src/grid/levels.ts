@@ -91,7 +91,8 @@ export function nextLines(
   mode: 'gauge' | 'adjacent',
   margin = 0.05,
 ): NextLines {
-  if (!(g.upper > g.lower) || g.rows < 1 || !(price > 0)) return { downLine: null, upLine: null, down: null, up: null };
+  if (!(g.upper > g.lower) || g.rows < 1 || !(price > 0))
+    return { downLine: null, upLine: null, down: null, up: null };
   const c = gridCoordinate(g, price);
   let lo: number;
   let hi: number;
@@ -107,6 +108,35 @@ export function nextLines(
       hi++;
     }
   }
+  const inGrid = (i: number) => i >= 0 && i <= g.rows;
+  const downLine = inGrid(lo) ? levelAt(g, lo) : null;
+  const upLine = inGrid(hi) ? levelAt(g, hi) : null;
+  const down = downLine === null ? null : downLine - margin * Math.abs(levelAt(g, lo + 1) - downLine);
+  const up = upLine === null ? null : upLine + margin * Math.abs(upLine - levelAt(g, hi - 1));
+  return { downLine, upLine, down, up };
+}
+
+export interface LinesAway {
+  /** The Nth grid line below / above the price (null when it falls outside the grid). */
+  downLine: number | null;
+  upLine: number | null;
+  /** Trigger prices: just past each line by `margin` of the gap beyond it, to allow for slippage. */
+  down: number | null;
+  up: number | null;
+}
+
+/**
+ * The grid line `n` lines away from the price on each side (n = 1 is the next line).
+ * A price sitting on a line does not count that line. Triggers sit `margin` of a grid gap past
+ * the line, so the line's order has really filled before the trigger fires.
+ */
+export function linesAway(g: GridParams, price: number, n: number, margin = 0.05): LinesAway {
+  const none = { downLine: null, upLine: null, down: null, up: null };
+  if (!(g.upper > g.lower) || g.rows < 1 || !(price > 0) || !(n >= 1)) return none;
+  const steps = Math.round(n);
+  const c = gridCoordinate(g, price);
+  const lo = Math.ceil(c - 1e-9) - steps;
+  const hi = Math.floor(c + 1e-9) + steps;
   const inGrid = (i: number) => i >= 0 && i <= g.rows;
   const downLine = inGrid(lo) ? levelAt(g, lo) : null;
   const upLine = inGrid(hi) ? levelAt(g, hi) : null;

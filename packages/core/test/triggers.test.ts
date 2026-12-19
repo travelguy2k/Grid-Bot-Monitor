@@ -54,6 +54,35 @@ describe('Quick Pause offsets', () => {
     expect(l.warnings).toContain('The up level is above the grid range.');
   });
 
+  // Grid 2.00–3.00 in 10 rows: lines every 0.10.
+  const grid = { lower: 2, upper: 3, rows: 10, mode: 'arithmetic' as const };
+
+  it('grids: Instant (1) is just past the next line each way', () => {
+    const l = quickPauseLevels(2.43, { kind: 'grids', value: 1 }, 'either', 4, grid);
+    expect(l).toMatchObject({ up: 2.505, down: 2.395, upLine: 2.5, downLine: 2.4 });
+  });
+
+  it('grids: counts lines passed, not the line price sits on', () => {
+    const l = quickPauseLevels(2.5, { kind: 'grids', value: 2 }, 'either', 4, grid);
+    expect(l).toMatchObject({ up: 2.705, down: 2.295, upLine: 2.7, downLine: 2.3 });
+  });
+
+  it('grids: 5 up only, rounded away from the line', () => {
+    const l = quickPauseLevels(2.43, { kind: 'grids', value: 5 }, 'up', 2, grid);
+    expect(l.up).toBe(2.91);
+    expect(l.down).toBeNull();
+  });
+
+  it('grids: drops a side with too few lines and refuses when none is left', () => {
+    const l = quickPauseLevels(2.83, { kind: 'grids', value: 5 }, 'either', 4, grid);
+    expect(l.up).toBeNull();
+    expect(l.down).toBe(2.395);
+    expect(l.warnings[0]).toMatch(/above the price/);
+    expect(() => quickPauseLevels(2.83, { kind: 'grids', value: 5 }, 'up', 4, grid)).toThrow(QuickPauseError);
+    expect(() => quickPauseLevels(2.43, { kind: 'grids', value: 2 }, 'up', 4)).toThrow(/grid/);
+    expect(() => quickPauseLevels(2.43, { kind: 'grids', value: 1.5 }, 'up', 4, grid)).toThrow(/whole/);
+  });
+
   it('per-symbol defaults fall back to global', () => {
     const d = {
       ...DEFAULT_QUICK_PAUSE,

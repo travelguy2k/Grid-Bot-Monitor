@@ -5,7 +5,14 @@ import type { Settings as S } from '../engine/settings';
 import { useStore } from '../engine/store';
 import { exportBackup, importBackup } from '../engine/vault';
 import { wipeAll } from '../platform/db';
-import { appVersion, deviceWord, forgetBackgroundKey, isDesktop, isNative, readDesktopLog } from '../platform/native';
+import {
+  appVersion,
+  deviceWord,
+  forgetBackgroundKey,
+  isDesktop,
+  isNative,
+  readDesktopLog,
+} from '../platform/native';
 import { Button, Card, Label, Segmented, Toggle } from '../ui/primitives';
 import { WidgetMockups } from '../widgets/WidgetMockups';
 
@@ -47,8 +54,8 @@ export function Settings() {
                   <span className="text-warn">Read only: pause and resume are off.</span>
                 ) : (
                   <span className="text-muted">
-                    Bot trading not confirmed yet: Pionex only confirms it on a real pause or resume. In Pionex,
-                    make sure this key has the Bot trading permission.
+                    Bot trading not confirmed yet: Pionex only confirms it on a real pause or resume. In
+                    Pionex, make sure this key has the Bot trading permission.
                   </span>
                 )}
               </div>
@@ -276,9 +283,13 @@ export function Settings() {
         />
         <p className="mt-1 text-[12px] text-faint">
           Quick Pause default: {s.quickPause.global.offset.value}
-          {s.quickPause.global.offset.kind === 'pct' ? '%' : ''} {s.quickPause.global.direction}. Per-symbol
-          defaults: {Object.keys(s.quickPause.perSymbol).join(', ') || 'none'}. Change them from the Quick
-          Pause sheet.
+          {s.quickPause.global.offset.kind === 'pct'
+            ? '%'
+            : s.quickPause.global.offset.kind === 'grids'
+              ? ' grids'
+              : ''}{' '}
+          {s.quickPause.global.direction}. Per-symbol defaults:{' '}
+          {Object.keys(s.quickPause.perSymbol).join(', ') || 'none'}. Change them from the Quick Pause sheet.
         </p>
       </Card>
 

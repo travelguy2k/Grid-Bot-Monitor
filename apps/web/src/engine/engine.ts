@@ -1237,7 +1237,10 @@ export class Engine {
         return true;
       }
       plan = this.basePlan(botId, bot.symbol, ref, r.confirmedAt ?? Date.now(), 'quick_pause');
-      plan.price = { up: lv.up, down: lv.down, executor: 'device', antiWick: settings.antiWick };
+      // Grid offsets fire the moment price is just past the line (the margin covers slippage), so
+      // Pionex can watch them; percent and price offsets keep the anti-wick setting.
+      const antiWick = opts.quick.offset.kind === 'grids' ? ({ mode: 'none' } as const) : settings.antiWick;
+      plan.price = { up: lv.up, down: lv.down, executor: 'device', antiWick };
       plan.combine = 'price_only';
       plan.askFirst = settings.askFirst;
       if (settings.stochResume.enabled) this.applyStochDefaults(plan, move5m);
@@ -1248,9 +1251,11 @@ export class Engine {
       ]
         .filter(Boolean)
         .join(' / ');
+      const g = opts.quick.offset.kind === 'grids' ? opts.quick.offset.value : 0;
+      const after = g ? ` after ${g === 1 ? 'the next grid line' : `${g} grids`}` : '';
       announce = () =>
         this.toast(
-          `Quick paused ${short(bot.symbol)} · resumes at ${levels}`,
+          `Quick paused ${short(bot.symbol)} · resumes${after} at ${levels}`,
           'warn',
           { label: 'Edit', botId, kind: 'edit_trigger' },
           5_000,
@@ -1356,11 +1361,16 @@ export class Engine {
       if (r.ok) {
         armed.executor = 'pionex';
         this.pionexArmedAt.set(botId, Date.now());
-      } else note = `Pionex refused the pause trigger (${r.message}), so this ${deviceWord()} watches it while the app is open.`;
+      } else
+        note = `Pionex refused the pause trigger (${r.message}), so this ${deviceWord()} watches it while the app is open.`;
     } else note = 'Watched while the app is open.';
     this.patchBot(botId, { armedPause: armed });
     this.toast(`${short(v.detail.symbol)} pauses at the ${at}. ${note}`, 'warn', undefined, 6_000);
-    this.activity('pause', v.detail.symbol, `Armed: pause at the ${at} (${armed.executor === 'pionex' ? 'Pionex' : 'this device'})`);
+    this.activity(
+      'pause',
+      v.detail.symbol,
+      `Armed: pause at the ${at} (${armed.executor === 'pionex' ? 'Pionex' : 'this device'})`,
+    );
     return true;
   }
 
@@ -1382,7 +1392,8 @@ export class Engine {
   /** Resume through a Pionex-side trigger at the grid lines just below and above the price. */
   async resumeAtNextLine(botId: string): Promise<{ ok: boolean; message: string }> {
     const v = this.store.get().bots[botId];
-    if (!v || v.detail.kind !== 'futures_grid' || !v.price) return { ok: false, message: 'No live price yet.' };
+    if (!v || v.detail.kind !== 'futures_grid' || !v.price)
+      return { ok: false, message: 'No live price yet.' };
     const n = nextLines(v.detail.grid, v.price, 'adjacent');
     if (n.up === null && n.down === null) return { ok: false, message: 'Price is outside the grid.' };
     const plan = this.basePlan(
@@ -1645,7 +1656,12 @@ export class Engine {
   /** Open the key form to replace the API key. Settings stay; the old key is kept until the new one is saved. */
   changeKey(): void {
     this.stop();
-    this.store.set({ ...initial, settings: this.store.get().settings, phase: 'onboarding', changingKey: true });
+    this.store.set({
+      ...initial,
+      settings: this.store.get().settings,
+      phase: 'onboarding',
+      changingKey: true,
+    });
   }
 
   /** Back out of changing the key: reconnect with the saved one. */

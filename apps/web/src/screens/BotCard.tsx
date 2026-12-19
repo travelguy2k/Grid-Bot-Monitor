@@ -16,7 +16,17 @@ import {
   statusTone,
 } from '../ui/botStats';
 import { useNow } from '../ui/useNow';
-import { fmtAgo, fmtTokens, fmtDuration, fmtNum, fmtPrice, fmtSigned, fmtUsd, toneClass, toneOf } from '../ui/format';
+import {
+  fmtAgo,
+  fmtTokens,
+  fmtDuration,
+  fmtNum,
+  fmtPrice,
+  fmtSigned,
+  fmtUsd,
+  toneClass,
+  toneOf,
+} from '../ui/format';
 import { BoltIcon, Card, HoldButton, LiveNum, PauseIcon, Pill, PlayIcon } from '../ui/primitives';
 
 export function gaugeTriggers(v: BotView): GaugeTrigger[] {
@@ -75,7 +85,7 @@ export function BotCard({ id }: { id: string }) {
         (settings.gaugeDefault === 'running_futures' && isFutures && d.status === 'running')));
   const showStoch = settings.perCardStoch[id] ?? settings.showStoch;
   const quick = engine.quickDefaults(id);
-  const quickLabel = `${quick.direction === 'either' ? '±' : quick.direction === 'up' ? '+' : '−'}${quick.offset.kind === 'pct' ? `${quick.offset.value}%` : quick.offset.value}`;
+  const quickLabel = `${quick.direction === 'either' ? '±' : quick.direction === 'up' ? '+' : '−'}${quick.offset.kind === 'pct' ? `${quick.offset.value}%` : quick.offset.kind === 'grids' ? (quick.offset.value === 1 ? 'next line' : `${quick.offset.value} grids`) : quick.offset.value}`;
   const prec = v.pricePrecision;
   const paused = d.status === 'paused';
   // Data age: Pionex status is polled every few seconds; after 2 minutes without news, say so and grey out.
@@ -343,7 +353,9 @@ export function BotCard({ id }: { id: string }) {
                 </span>
                 <Tip
                   title={'APR'}
-                  text={"This bot's grid profit today, as a yearly rate on its investment. Faded early in the day."}
+                  text={
+                    "This bot's grid profit today, as a yearly rate on its investment. Faded early in the day."
+                  }
                 />
               </button>
               {isFutures && (
