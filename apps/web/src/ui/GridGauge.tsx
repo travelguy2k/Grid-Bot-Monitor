@@ -562,7 +562,8 @@ export function GridGauge(p: GridGaugeProps) {
   };
 
   // Price readout inside the dial, centred above the hub; sized to fit inside the innermost ring.
-  const readoutY = cy - (full ? 8 : 5);
+  // In 'next' mode the grid count sits on the dial's baseline, level with the arcs' ends.
+  const readoutY = p.center === 'next' && !m.pinned && p.price !== null ? cy : cy - (full ? 8 : 5);
   const ringsY = full ? cy + 44 : cy + 30;
   const innerR = three
     ? R - (full ? 34 : 21) - (p.macdValue !== undefined ? 3 : 2) * (full ? 8 : 5) - (full ? 4 : 3)
@@ -861,7 +862,7 @@ export function GridGauge(p: GridGaugeProps) {
           {showNext && !fill && p.topStat && (
             <text
               x={cx}
-              y={cy + (full ? 3 : 2)}
+              y={cy + (full ? 11 : 7)}
               textAnchor="middle"
               fontSize={full ? 7 : 5}
               letterSpacing="0.08em"
@@ -872,7 +873,7 @@ export function GridGauge(p: GridGaugeProps) {
           )}
           <text
             x={cx}
-            y={cy + (showNext ? (full ? 15 : 10) : full ? 13 : 9)}
+            y={cy + (showNext ? (full ? 21 : 14) : full ? 13 : 9)}
             textAnchor="middle"
             className="num"
             fontSize={showNext ? (full ? 9 : 7) : full ? 10 : 8}
