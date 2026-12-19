@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   DEFAULT_QUICK_PAUSE,
+  GRID_PAUSE_PRESETS,
+  MAX_GRID_PAUSE,
   QuickPauseError,
   averages,
   describeCondition,
@@ -88,12 +90,17 @@ function PauseSheet({ botId, line = false }: { botId: string; line?: boolean }) 
               <p className="text-[12px] text-muted" data-testid="line-pause-preview">
                 Pauses as soon as price is just past the{' '}
                 {[
-                  side !== 'sell' && lines?.downLine != null ? `buy line ${fmtPrice(lines.downLine, prec)}` : null,
-                  side !== 'buy' && lines?.upLine != null ? `sell line ${fmtPrice(lines.upLine, prec)}` : null,
+                  side !== 'sell' && lines?.downLine != null
+                    ? `buy line ${fmtPrice(lines.downLine, prec)}`
+                    : null,
+                  side !== 'buy' && lines?.upLine != null
+                    ? `sell line ${fmtPrice(lines.upLine, prec)}`
+                    : null,
                 ]
                   .filter(Boolean)
                   .join(' or ')}
-                , so that line has filled. Sent to Pionex, so it fires even with the app closed. Pionex's API can't cancel it afterwards: cancel in the Pionex app.
+                , so that line has filled. Sent to Pionex, so it fires even with the app closed. Pionex's API
+                can't cancel it afterwards: cancel in the Pionex app.
               </p>
             </>
           )}
@@ -139,6 +146,12 @@ export function nicePrice(x: number, precision: number): number {
   return Number((best * 10 ** e).toFixed(Math.max(0, Math.min(precision, 10))));
 }
 
+function ordinal(n: number): string {
+  const t = n % 100;
+  const suffix = t >= 11 && t <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+  return `${n}${suffix}`;
+}
+
 function QuickPauseSheet({ botId }: { botId: string }) {
   const v = useBot(botId);
   const settings = useStore(engine.store, (s) => s.settings);
@@ -152,11 +165,15 @@ function QuickPauseSheet({ botId }: { botId: string }) {
   let preview = '';
   let warn: string[] = [];
   let error: string | null = null;
+  let gridLines: { up: number | null; down: number | null } | null = null;
   const offset: QuickPauseOffset = { kind, value: Number(value) };
+  const grids = Math.round(Number(value)) || 1;
+  const stepGrids = (d: number) => setValue(String(Math.min(MAX_GRID_PAUSE, Math.max(1, grids + d))));
   try {
     const lv = quickPauseLevels(ref, offset, dir, v.pricePrecision, v.detail.grid);
     preview = describeLevels(ref, lv, v.pricePrecision);
     warn = lv.warnings;
+    if (kind === 'grids') gridLines = { up: lv.upLine ?? null, down: lv.downLine ?? null };
   } catch (e) {
     error = e instanceof QuickPauseError ? e.message : 'Check the offset.';
   }
@@ -167,51 +184,96 @@ function QuickPauseSheet({ botId }: { botId: string }) {
     ? DEFAULT_QUICK_PAUSE.presetChips
     : settings.quickPause.presetChips;
   // Price chips: the same moves as the % chips, in the coin's price, rounded to tidy numbers.
-  const priceChips = [...new Set(pctChips.map((pct) => nicePrice((ref * pct) / 100, v.pricePrecision)))].filter(
-    (c) => c > 0,
-  );
+  const priceChips = [
+    ...new Set(pctChips.map((pct) => nicePrice((ref * pct) / 100, v.pricePrecision))),
+  ].filter((c) => c > 0);
   const chips = kind === 'pct' ? pctChips : priceChips;
   return (
     <BottomSheet open onClose={close} title={`Quick pause ${short(v.detail.symbol)}`} testId="quick-sheet">
       <div className="space-y-4">
         <p className="text-[13px] text-muted">
-          Pauses now and resumes automatically when price moves this far from the price Pionex confirms at
-          pause.
+          {kind === 'grids'
+            ? 'Pauses now and resumes automatically once price has passed this many grid lines from the price Pionex confirms at pause.'
+            : 'Pauses now and resumes automatically when price moves this far from the price Pionex confirms at pause.'}
         </p>
         <Segmented
           value={kind}
           options={[
             { value: 'pct', label: 'Percent' },
             { value: 'abs', label: `Price (${v.detail.quote})` },
+            { value: 'grids', label: 'Grids' },
           ]}
           onChange={(k) => {
             setKind(k);
-            setValue(k === 'pct' ? '1.5' : String(priceChips[1] ?? ''));
+            setValue(k === 'pct' ? '1.5' : k === 'grids' ? '2' : String(priceChips[1] ?? ''));
           }}
           label="Offset type"
         />
-        <div className="flex items-center gap-2">
-          <input
-            inputMode="decimal"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            className="num h-12 w-28 rounded-xl border border-border-strong bg-surface-2 px-3 text-[17px]"
-            aria-label="Offset"
-          />
-          <span className="text-muted">{kind === 'pct' ? '%' : v.detail.quote}</span>
-          <div className="flex flex-1 flex-wrap justify-end gap-1.5">
-            {chips.map((c) => (
+        {kind === 'grids' ? (
+          <div className="space-y-2" data-testid="grid-pause">
+            <div className="grid grid-cols-4 gap-1.5">
+              {GRID_PAUSE_PRESETS.map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setValue(String(c))}
+                  aria-pressed={grids === c}
+                  className={`min-h-[40px] rounded-full border text-[13px] ${grids === c ? 'border-accent text-accent' : 'border-border-strong'}`}
+                >
+                  {c === 1 ? 'Instant' : `${c} grids`}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
               <button
-                key={c}
-                onClick={() => setValue(String(c))}
-                className="min-h-[36px] rounded-full border border-border-strong px-2.5 text-[12px]"
+                onClick={() => stepGrids(-1)}
+                disabled={grids <= 1}
+                aria-label="Fewer grids"
+                data-testid="grids-down"
+                className="h-12 w-16 rounded-xl border border-border-strong bg-surface-2 text-[18px] disabled:opacity-40"
               >
-                {c}
-                {kind === 'pct' ? '%' : ''}
+                ▼
               </button>
-            ))}
+              <div className="flex h-12 flex-1 items-baseline justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-2 pt-2.5">
+                <span className="num text-[20px] leading-none" data-testid="grids-value">
+                  {grids}
+                </span>
+                <span className="text-[13px] text-muted">{grids === 1 ? 'grid' : 'grids'} to pass</span>
+              </div>
+              <button
+                onClick={() => stepGrids(1)}
+                disabled={grids >= MAX_GRID_PAUSE}
+                aria-label="More grids"
+                data-testid="grids-up"
+                className="h-12 w-16 rounded-xl border border-border-strong bg-surface-2 text-[18px] disabled:opacity-40"
+              >
+                ▲
+              </button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <input
+              inputMode="decimal"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              className="num h-12 w-28 rounded-xl border border-border-strong bg-surface-2 px-3 text-[17px]"
+              aria-label="Offset"
+            />
+            <span className="text-muted">{kind === 'pct' ? '%' : v.detail.quote}</span>
+            <div className="flex flex-1 flex-wrap justify-end gap-1.5">
+              {chips.map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setValue(String(c))}
+                  className="min-h-[36px] rounded-full border border-border-strong px-2.5 text-[12px]"
+                >
+                  {c}
+                  {kind === 'pct' ? '%' : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <Segmented
           value={dir}
           options={[
@@ -225,6 +287,21 @@ function QuickPauseSheet({ botId }: { botId: string }) {
         <div className="rounded-2xl bg-surface-2 p-3 text-[13px]">
           {error ? (
             <span className="text-down">{error}</span>
+          ) : gridLines ? (
+            <span data-testid="grid-pause-preview">
+              Resumes once price is just past the{' '}
+              {grids === 1 ? 'next grid line' : `${ordinal(grids)} grid line`}{' '}
+              {[
+                gridLines.up !== null ? `up (${fmtPrice(gridLines.up, v.pricePrecision)})` : null,
+                gridLines.down !== null ? `down (${fmtPrice(gridLines.down, v.pricePrecision)})` : null,
+              ]
+                .filter(Boolean)
+                .join(' or ')}
+              , so it triggers at <span className="num">{preview.replace(/^.*→ resumes at /, '')}</span>. It
+              fires as soon as price gets there, with no anti-wick wait; the small step past the line allows
+              for slippage. Counted from <span className="num">{fmtPrice(ref, v.pricePrecision)}</span> now;
+              final levels use the confirmed pause price.
+            </span>
           ) : (
             <span>
               Resumes at <span className="num">{preview}</span> (from{' '}

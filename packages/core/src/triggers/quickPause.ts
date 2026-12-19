@@ -1,5 +1,5 @@
 import type { Direction, GridParams, QuickPauseOffset } from '../types/index.js';
-import { roundToPrecision } from '../grid/levels.js';
+import { linesAway, roundToPrecision } from '../grid/levels.js';
 
 export interface QuickPauseDefault {
   offset: QuickPauseOffset;
@@ -27,7 +27,16 @@ export interface QuickPauseLevels {
   up: number | null;
   down: number | null;
   warnings: string[];
+  /** Grid offsets only: the lines the triggers sit just past. */
+  upLine?: number | null;
+  downLine?: number | null;
 }
+
+/** Grid offsets: presets (1 is shown as "Instant", the next line) and the most the arrows allow. */
+export const GRID_PAUSE_PRESETS = [1, 2, 5, 10];
+export const MAX_GRID_PAUSE = 50;
+/** How far past the line a grid trigger sits, as a share of one grid gap, to allow for slippage. */
+export const GRID_PAUSE_MARGIN = 0.05;
 
 export class QuickPauseError extends Error {}
 
@@ -47,6 +56,7 @@ export function quickPauseLevels(
 ): QuickPauseLevels {
   if (!(reference > 0)) throw new QuickPauseError('The pause price is not known yet.');
   if (!(offset.value > 0)) throw new QuickPauseError('The offset must be more than 0.');
+  if (offset.kind === 'grids') return gridLevels(reference, offset.value, direction, pricePrecision, grid);
   const abs = offset.kind === 'abs' ? offset.value : (reference * offset.value) / 100;
   if (offset.kind === 'abs' && decimals(offset.value) > pricePrecision) {
     throw new QuickPauseError(`This symbol allows ${pricePrecision} decimal places.`);
@@ -67,6 +77,39 @@ export function quickPauseLevels(
     if (down !== null && down < grid.lower) warnings.push('The down level is below the grid range.');
   }
   return { up, down, warnings };
+}
+
+function gridLevels(
+  reference: number,
+  n: number,
+  direction: Direction,
+  pricePrecision: number,
+  grid?: GridParams,
+): QuickPauseLevels {
+  if (!grid || !(grid.upper > grid.lower) || grid.rows < 1)
+    throw new QuickPauseError("This bot's grid isn't known yet.");
+  if (!Number.isInteger(n) || n < 1) throw new QuickPauseError('Pick a whole number of grids, 1 or more.');
+  if (n > MAX_GRID_PAUSE) throw new QuickPauseError(`At most ${MAX_GRID_PAUSE} grids.`);
+  const l = linesAway(grid, reference, n, GRID_PAUSE_MARGIN);
+  const f = Math.pow(10, pricePrecision);
+  // Round away from the line, so the trigger never lands back on it.
+  const upRaw = direction === 'down' || l.up === null ? null : Math.ceil(l.up * f - 1e-9) / f;
+  const downRaw = direction === 'up' || l.down === null ? null : Math.floor(l.down * f + 1e-9) / f;
+  const up = upRaw !== null ? roundToPrecision(upRaw, pricePrecision) : null;
+  const down = downRaw !== null && downRaw > 0 ? roundToPrecision(downRaw, pricePrecision) : null;
+  const warnings: string[] = [];
+  if (direction !== 'down' && l.upLine === null)
+    warnings.push(`There aren't ${n} grid lines above the price, so there's no up level.`);
+  if (direction !== 'up' && l.downLine === null)
+    warnings.push(`There aren't ${n} grid lines below the price, so there's no down level.`);
+  if (up === null && down === null) throw new QuickPauseError(`The grid doesn't have ${n} lines that way.`);
+  return {
+    up,
+    down,
+    warnings,
+    upLine: up === null ? null : l.upLine,
+    downLine: down === null ? null : l.downLine,
+  };
 }
 
 function decimals(n: number): number {
