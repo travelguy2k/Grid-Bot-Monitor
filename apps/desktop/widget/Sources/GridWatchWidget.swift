@@ -41,14 +41,20 @@ struct Snap: Decodable {
 }
 
 enum SnapStore {
-    static let rel = "Library/Application Support/GridWatch/widget.json"
+    static let relPaths = [
+        "Library/Application Support/GridPilot/widget.json",
+        "Library/Application Support/GridWatch/widget.json",
+    ]
 
     /// Where the Mac app writes: first the widget's own sandbox folder (NSHomeDirectory() is the
     /// widget's container here), then the app's own folder in the real home.
     static var files: [URL] {
         let real = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) }
-        var out = [URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(rel)]
-        if let real { out.append(URL(fileURLWithPath: real).appendingPathComponent(rel)) }
+        var out: [URL] = []
+        for rel in relPaths {
+            out.append(URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(rel))
+            if let real { out.append(URL(fileURLWithPath: real).appendingPathComponent(rel)) }
+        }
         return out
     }
 
@@ -65,7 +71,7 @@ enum SnapStore {
             } catch let e as DecodingError {
                 problem = "Data unreadable (\(String(describing: e).prefix(60)))"
             } catch {
-                problem = "No access to GridWatch data"
+                problem = "No access to GridPilot data"
             }
         }
         if best != nil { return (best, nil) }
@@ -200,7 +206,7 @@ struct Updated: View {
                 .font(.system(size: 9))
                 .foregroundStyle(stale ? warnColor : .secondary)
         } else {
-            Text("Open GridWatch on this Mac").font(.system(size: 10)).foregroundStyle(.secondary)
+            Text("Open GridPilot on this Mac").font(.system(size: 10)).foregroundStyle(.secondary)
         }
     }
 }
@@ -235,7 +241,7 @@ struct SmallView: View {
                         .foregroundStyle((b.todayProfit ?? 0) >= 0 ? upColor : downColor)
                 }
             } else {
-                Text("GridWatch").font(.system(size: 13, weight: .semibold))
+                Text("GridPilot").font(.system(size: 13, weight: .semibold))
             }
             Spacer(minLength: 0)
             Updated(snap: snap, problem: problem)
@@ -252,7 +258,7 @@ struct MediumView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text("GridWatch").font(.system(size: 12, weight: .semibold))
+                    Text("GridPilot").font(.system(size: 12, weight: .semibold))
                     Spacer()
                     if let eq = snap?.equity {
                         Text(String(format: "$%.2f", eq)).font(.system(size: 12).monospacedDigit())
@@ -262,7 +268,7 @@ struct MediumView: View {
                     }
                 }
                 ForEach(bots.prefix(3)) { BotRow(bot: $0) }
-                if bots.isEmpty { Text("No bots yet. Open GridWatch.").font(.system(size: 11)).foregroundStyle(.secondary) }
+                if bots.isEmpty { Text("No bots yet. Open GridPilot.").font(.system(size: 11)).foregroundStyle(.secondary) }
                 Spacer(minLength: 0)
                 Updated(snap: snap, problem: problem)
             }
@@ -294,7 +300,7 @@ struct GridWatchWidget: Widget {
         StaticConfiguration(kind: "GridWatchWidget", provider: Provider()) { entry in
             WidgetView(entry: entry)
         }
-        .configurationDisplayName("GridWatch")
+        .configurationDisplayName("GridPilot")
         .description("Your grid bots: price, grids and profit today, and the paused counter.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }

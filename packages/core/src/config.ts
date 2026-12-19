@@ -1,7 +1,7 @@
 /**
- * App-wide constants. The product name is a placeholder: change it here only.
+ * App-wide constants.
  */
-export const APP_NAME = 'GridWatch';
+export const APP_NAME = 'GridPilot';
 
 export const PIONEX_REST_BASE = 'https://api.pionex.com';
 export const PIONEX_WS_PUBLIC = 'wss://ws.pionex.com/wsPub';

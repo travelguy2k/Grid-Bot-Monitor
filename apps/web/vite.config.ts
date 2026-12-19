@@ -90,8 +90,8 @@ export default defineConfig(({ mode }) => {
         injectRegister: false,
         includeAssets: ['icon.svg'],
         manifest: {
-          name: 'GridWatch',
-          short_name: 'GridWatch',
+          name: 'GridPilot',
+          short_name: 'GridPilot',
           description: 'Watch your Pionex grid bots and pause fast. Your key stays on your device.',
           theme_color: '#000000',
           background_color: '#000000',

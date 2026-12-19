@@ -24,7 +24,7 @@ public final class Notifier {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm == null || nm.getNotificationChannel(CHANNEL) != null) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Alerts", NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("Stoch RSI and other GridWatch alerts");
+        ch.setDescription("Stoch RSI and other GridPilot alerts");
         nm.createNotificationChannel(ch);
     }
 

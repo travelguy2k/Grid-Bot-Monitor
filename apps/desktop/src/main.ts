@@ -179,7 +179,7 @@ const widgetFile = () => path.join(app.getPath('userData'), 'widget.json');
  * widget reads it without any special permission, so this is the copy the widget reads first.
  */
 const WIDGET_CONTAINER = path.join(os.homedir(), 'Library/Containers/app.gridwatch.desktop.widget/Data');
-const widgetContainerFile = () => path.join(WIDGET_CONTAINER, 'Library/Application Support/GridWatch/widget.json');
+const widgetContainerFile = () => path.join(WIDGET_CONTAINER, 'Library/Application Support/GridPilot/widget.json');
 async function writeWidgetContainer(json: string): Promise<void> {
   if (process.platform !== 'darwin') return;
   try {
@@ -232,7 +232,7 @@ function createWindow(): void {
     height: 860,
     minWidth: 380,
     minHeight: 600,
-    title: 'GridWatch',
+    title: 'GridPilot',
     backgroundColor: '#000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

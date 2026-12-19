@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 pnpm build
 # 1. The Electron app, signed ad hoc by electron-builder.
 pnpm exec electron-builder --mac dir --universal --publish never -c.extraMetadata.version="$VERSION"
-APP="$(ls -d release/mac-universal*/GridWatch.app | head -1)"
+APP="$(ls -d release/mac-universal*/GridPilot.app | head -1)"
 
 # 2. The widget extension (Swift), built unsigned for both chips.
 command -v xcodegen >/dev/null || brew install xcodegen
@@ -34,5 +34,5 @@ codesign -d --entitlements - "$APP/Contents/PlugIns/GridWatchWidget.appex"
 STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname GridWatch -srcfolder "$STAGE" -ov -format UDZO "release/GridWatch-${VERSION}-mac.dmg"
+hdiutil create -volname GridPilot -srcfolder "$STAGE" -ov -format UDZO "release/GridPilot-${VERSION}-mac.dmg"
 ls -la release/*.dmg

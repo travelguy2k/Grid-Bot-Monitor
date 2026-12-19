@@ -113,7 +113,7 @@ public class GridWatchWidget extends AppWidgetProvider {
         int[] rows = {R.id.bot1, R.id.bot2, R.id.bot3};
         for (int i = 0; i < rows.length; i++) {
             if (i < s.bots.size()) v.setTextViewText(rows[i], botLine(s.bots.get(i)));
-            else v.setTextViewText(rows[i], i == 0 && s.bots.isEmpty() ? "No bots yet. Open GridWatch." : "");
+            else v.setTextViewText(rows[i], i == 0 && s.bots.isEmpty() ? "No bots yet. Open GridPilot." : "");
         }
     }
 

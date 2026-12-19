@@ -1,4 +1,4 @@
-# GridWatch
+# GridPilot
 
 Monitor your Pionex grid bots and pause/resume Futures Grid bots fast during price spikes and dips.
 Phone-first, widget-first. **Your API key never leaves your device**, and whoever hosts the app
@@ -8,10 +8,10 @@ can't see your bots, balances or actions.
 
 Get the Android app (`.apk`) and the Mac app (`.dmg`) from the [Releases page](https://github.com/travelguy2k/Grid-Bot-Monitor/releases). Install steps, key advice and privacy notes are in each release's notes.
 
-**Mac:** open the `.dmg` and drag GridWatch to Applications. The app isn't registered with Apple, so the
+**Mac:** open the `.dmg` and drag GridPilot to Applications. The app isn't registered with Apple, so the
 first time macOS says it can't check it: open **System Settings → Privacy & Security**, scroll down and
-click **Open Anyway** next to GridWatch, then confirm. After that it opens normally. Closing the window
-keeps GridWatch watching in the Dock; quit with ⌘Q. The key is kept encrypted with your Mac's Keychain,
+click **Open Anyway** next to GridPilot, then confirm. After that it opens normally. Closing the window
+keeps GridPilot watching in the Dock; quit with ⌘Q. The key is kept encrypted with your Mac's Keychain,
 and Touch ID is asked before pause or resume.
 
 - Start with a **read-only** Pionex API key (`Enable reading` + `Bot reading`) for monitoring, or enable **Bot trading** to pause and resume Futures Grid bots. Never enable **Withdraw**.
@@ -20,8 +20,7 @@ and Touch ID is asked before pause or resume.
 
 > Status: **v0.1.18** — shared `core` package, phone-first web app, Android app (Capacitor +
 > 15-minute background refresh, home-screen widgets, and phone/watch alerts), and macOS app
-> (Electron + Keychain + Touch ID + WidgetKit desktop widget). Name "GridWatch" is a placeholder in
-> `packages/core/src/config.ts`.
+> (Electron + Keychain + Touch ID + WidgetKit desktop widget). (Previously named GridWatch.)
 
 ## Trust model in one paragraph
 

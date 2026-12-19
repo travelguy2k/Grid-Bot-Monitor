@@ -39,7 +39,7 @@
         <receiver
             android:name=".GridWatchWidget"
             android:exported="false"
-            android:label="GridWatch">
+            android:label="GridPilot">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -51,7 +51,7 @@
         <receiver
             android:name=".GridWatchWidgetSmall"
             android:exported="false"
-            android:label="GridWatch (small)">
+            android:label="GridPilot (small)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

@@ -1,6 +1,6 @@
 {
   "appId": "app.gridwatch.monitor",
-  "appName": "GridWatch",
+  "appName": "GridPilot",
   "webDir": "../web/dist",
   "android": {
     "allowMixedContent": false,

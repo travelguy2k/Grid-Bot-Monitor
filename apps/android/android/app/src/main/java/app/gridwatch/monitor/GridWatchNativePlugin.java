@@ -95,7 +95,7 @@ public class GridWatchNativePlugin extends Plugin {
                     }
                 });
             BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
-                .setTitle("GridWatch")
+                .setTitle("GridPilot")
                 .setSubtitle(reason)
                 .setAllowedAuthenticators(auth)
                 .build();

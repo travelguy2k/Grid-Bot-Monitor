@@ -21,8 +21,8 @@
   },
   "build": {
     "appId": "app.gridwatch.desktop",
-    "productName": "GridWatch",
-    "copyright": "GridWatch contributors. Not affiliated with Pionex.",
+    "productName": "GridPilot",
+    "copyright": "GridPilot contributors. Not affiliated with Pionex.",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -46,10 +46,10 @@
       "icon": "build/icon.png",
       "identity": "-",
       "hardenedRuntime": false,
-      "artifactName": "GridWatch-${version}-mac.${ext}"
+      "artifactName": "GridPilot-${version}-mac.${ext}"
     },
     "dmg": {
-      "title": "GridWatch"
+      "title": "GridPilot"
     },
     "publish": null
   }

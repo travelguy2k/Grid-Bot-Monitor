@@ -56,8 +56,8 @@ jobs:
           # Minutes since 2026-01-01: always rises, across test builds and releases.
           export GRIDWATCH_VERSION_CODE=$(( ($(date +%s) - 1767225600) / 60 ))
           ./gradlew --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/GridWatch-${VERSION}.apk"
-          sha256sum "$RUNNER_TEMP/GridWatch-${VERSION}.apk" | sed "s#$RUNNER_TEMP/##" > "$RUNNER_TEMP/GridWatch-${VERSION}.apk.sha256"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/GridPilot-${VERSION}.apk"
+          sha256sum "$RUNNER_TEMP/GridPilot-${VERSION}.apk" | sed "s#$RUNNER_TEMP/##" > "$RUNNER_TEMP/GridPilot-${VERSION}.apk.sha256"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,9 +65,9 @@ jobs:
           NOTES="docs/releases/${VERSION}.md"
           [ -f "$NOTES" ] || NOTES=/dev/null
           gh release create "$VERSION" \
-            "$RUNNER_TEMP/GridWatch-${VERSION}.apk" \
-            "$RUNNER_TEMP/GridWatch-${VERSION}.apk.sha256" \
-            --target "$GITHUB_SHA" --title "GridWatch ${VERSION}" --notes-file "$NOTES" --prerelease
+            "$RUNNER_TEMP/GridPilot-${VERSION}.apk" \
+            "$RUNNER_TEMP/GridPilot-${VERSION}.apk.sha256" \
+            --target "$GITHUB_SHA" --title "GridPilot ${VERSION}" --notes-file "$NOTES" --prerelease
 
   mac:
     name: Mac app (dmg)
@@ -94,7 +94,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd apps/desktop/release
-          DMG="GridWatch-${VERSION}-mac.dmg"
-          mv GridWatch-*-mac.dmg "$DMG"
+          DMG="GridPilot-${VERSION}-mac.dmg"
+          mv GridPilot-*-mac.dmg "$DMG"
           shasum -a 256 "$DMG" > "$DMG.sha256"
           gh release upload "$VERSION" "$DMG" "$DMG.sha256" --clobber
