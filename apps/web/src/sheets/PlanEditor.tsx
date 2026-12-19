@@ -1,19 +1,24 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
-  TriggerValidationError,
+  GRID_PAUSE_PRESETS,
+  MAX_GRID_PAUSE,
   backInRangePreset,
   describeCondition,
   distancePct,
   levelFromPct,
   priceExecutorFor,
   smartDefaultCondition,
-  validatePriceTrigger,
   type AntiWick,
-  type CombineMode,
+  type Direction,
   type ResumePlan,
   type StochCondition,
 } from '@gridwatch/core';
-import { engine, type BotView, type StochTf } from '../engine/engine';
+import { engine, short, type BotView, type StochTf } from '../engine/engine';
+import {
+  resolveSavedTrigger,
+  type ResumeKind,
+  type SavedTriggerConfig,
+} from '../engine/triggerProfiles';
 import { pionexTriggerText } from '../ui/botStats';
 import { fmtPrice, fmtSigned } from '../ui/format';
 import { TipHeading } from '../ui/InfoTip';
@@ -21,7 +26,15 @@ import { Segmented, Toggle } from '../ui/primitives';
 
 export type PlanDraft = Omit<ResumePlan, 'id' | 'botId' | 'symbol' | 'createdAt' | 'reference'>;
 
-type ResumeKind = 'manual' | 'price' | 'pct' | 'stoch' | 'timer';
+const RESUME_KINDS: readonly ResumeKind[] = ['manual', 'price', 'grids', 'pct', 'stoch', 'timer'];
+const RESUME_LABELS: Record<ResumeKind, string> = {
+  manual: 'None',
+  price: 'Price',
+  grids: 'Grids',
+  pct: '%',
+  stoch: 'Stoch RSI',
+  timer: 'Timer',
+};
 
 const CONDITIONS: { id: string; c: StochCondition | 'smart' }[] = [
   { id: 'smart', c: 'smart' },
@@ -99,6 +112,12 @@ const TIMERS = [
   { ms: 4 * 60 * 60_000, label: '4h' },
 ];
 
+function ordinal(n: number): string {
+  const t = n % 100;
+  const suffix = t >= 11 && t <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+  return `${n}${suffix}`;
+}
+
 function parseLevel(s: string): number | null {
   const t = s.trim();
   if (!t) return null;
@@ -111,155 +130,233 @@ export interface PlanEditorResult {
   timerMs: number | null;
   error: string | null;
   summary: string;
+  warnings: string[];
+  gridLines?: { up: number | null; down: number | null };
+}
+
+export interface PlanEditorOptions {
+  initialConfig?: SavedTriggerConfig | null;
+  defaultMakeDefault?: boolean;
+  showMakeDefault?: boolean;
+}
+
+function configFromPlan(initial: ResumePlan | null | undefined): SavedTriggerConfig | null {
+  if (!initial) return null;
+  const kinds: ResumeKind[] = [];
+  if (initial.price) kinds.push('price');
+  if (initial.stoch) kinds.push('stoch');
+  if (initial.timer) kinds.push('timer');
+  if (!kinds.length) kinds.push('manual');
+  const c = initial.stoch?.condition;
+  const condId = !c ? 'smart' : c.kind === 'k_level' ? (c.op === '>=' ? 'k_ge' : 'k_le') : c.kind;
+  return {
+    kinds,
+    upPrice: initial.price?.up != null ? String(initial.price.up) : '',
+    downPrice: initial.price?.down != null ? String(initial.price.down) : '',
+    antiWick: initial.price?.antiWick,
+    stochTimeframes: initial.stoch?.timeframes as StochTf[] | undefined,
+    stochRequired: initial.stoch?.required,
+    stochCondId: condId,
+    stochLevel: c?.level,
+    stochEvaluate: initial.stoch?.evaluate,
+    combineAnd: initial.combine === 'stoch_and_price',
+    timerMs: initial.timer ? Math.max(60_000, initial.timer.at - Date.now()) : undefined,
+    timerMode: initial.timer?.mode,
+    askFirst: initial.askFirst,
+  };
 }
 
 /**
- * Resume options shared by the Pause sheet and the trigger editor. Plain price levels are sent to
- * Pionex (it watches them even with the app closed); Stoch RSI and timers are watched on this device.
+ * 6-option resume trigger editor shared by Pause, Custom pause, and Trigger sheets:
+ * None, Price, Grids, %, Stoch RSI, Timer — with multi-trigger combinations and "Make default".
  */
-export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
+export function usePlanEditor(
+  v: BotView,
+  initial?: ResumePlan | null,
+  options: PlanEditorOptions = {},
+) {
   const settings = engine.store.get().settings;
-  const p0 = initial?.price;
+  const seed = options.initialConfig ?? configFromPlan(initial);
+
   const [kinds, setKinds] = useState<Set<ResumeKind>>(() => {
-    const s = new Set<ResumeKind>();
-    if (initial?.price) s.add('price');
-    if (initial?.stoch) s.add('stoch');
-    if (initial?.timer) s.add('timer');
-    if (!s.size) s.add('manual');
+    const s = new Set<ResumeKind>(seed?.kinds?.length ? seed.kinds : ['manual']);
     return s;
   });
-  const [up, setUp] = useState(p0?.up != null ? String(p0.up) : '');
-  const [down, setDown] = useState(p0?.down != null ? String(p0.down) : '');
-  const [antiWick, setAntiWick] = useState<AntiWick>(p0?.antiWick ?? settings.antiWick);
-  // % option: resume when price moves this far up / down from the price now (blank = that side off).
-  const [upPct, setUpPct] = useState('1');
-  const [downPct, setDownPct] = useState('1');
+  const [up, setUp] = useState(seed?.upPrice ?? '');
+  const [down, setDown] = useState(seed?.downPrice ?? '');
+  const [gridsCount, setGridsCount] = useState<number>(seed?.gridsCount ?? 2);
+  const [gridsDir, setGridsDir] = useState<Direction>(seed?.gridsDirection ?? 'either');
+  const [upPct, setUpPct] = useState(seed?.upPct ?? '1');
+  const [downPct, setDownPct] = useState(seed?.downPct ?? '1');
+  const [antiWick, setAntiWick] = useState<AntiWick>(seed?.antiWick ?? settings.antiWick);
   const [tfs, setTfs] = useState<StochTf[]>(
-    (initial?.stoch?.timeframes as StochTf[]) ?? settings.stochResume.timeframes,
+    (seed?.stochTimeframes as StochTf[]) ?? settings.stochResume.timeframes,
   );
   const [required, setRequired] = useState<1 | 2 | 3>(
-    initial?.stoch?.required ?? settings.stochResume.required,
+    seed?.stochRequired ?? settings.stochResume.required,
   );
-  const [condId, setCondId] = useState<string>(() => {
-    const c = initial?.stoch?.condition;
-    if (!c) return 'smart';
-    if (c.kind === 'k_level') return c.op === '>=' ? 'k_ge' : 'k_le';
-    return c.kind;
-  });
-  const [level, setLevel] = useState<number>(() => {
-    const c = initial?.stoch?.condition;
-    return c?.level ?? levelSpec(condId)?.def ?? 50;
-  });
+  const [condId, setCondId] = useState<string>(seed?.stochCondId ?? 'smart');
+  const [level, setLevel] = useState<number>(
+    seed?.stochLevel ?? levelSpec(seed?.stochCondId ?? 'smart')?.def ?? 50,
+  );
   const [evaluate, setEvaluate] = useState<'candle_close' | 'live'>(
-    initial?.stoch?.evaluate ?? settings.stochResume.evaluate,
+    seed?.stochEvaluate ?? settings.stochResume.evaluate,
   );
-  const [combineAnd, setCombineAnd] = useState(initial?.combine === 'stoch_and_price');
-  const [timerMs, setTimerMs] = useState<number>(
-    initial?.timer ? Math.max(60_000, initial.timer.at - Date.now()) : 30 * 60_000,
-  );
+  const [combineAnd, setCombineAnd] = useState(seed?.combineAnd ?? false);
+  const [timerMs, setTimerMs] = useState<number>(seed?.timerMs ?? 30 * 60_000);
   const [timerMode, setTimerMode] = useState<'whichever_first' | 'only_after'>(
-    initial?.timer?.mode ?? 'whichever_first',
+    seed?.timerMode ?? 'whichever_first',
   );
-  const [askFirst, setAskFirst] = useState(initial?.askFirst ?? settings.askFirst);
+  const [askFirst, setAskFirst] = useState(seed?.askFirst ?? settings.askFirst);
+  const [makeDefault, setMakeDefault] = useState(options.defaultMakeDefault ?? false);
+
+  const loadConfig = useCallback(
+    (cfg: SavedTriggerConfig) => {
+      setKinds(new Set<ResumeKind>(cfg.kinds.length ? cfg.kinds : ['manual']));
+      setUp(cfg.upPrice ?? '');
+      setDown(cfg.downPrice ?? '');
+      setGridsCount(cfg.gridsCount ?? 2);
+      setGridsDir(cfg.gridsDirection ?? 'either');
+      setUpPct(cfg.upPct ?? '1');
+      setDownPct(cfg.downPct ?? '1');
+      setAntiWick(cfg.antiWick ?? (cfg.kinds.includes('grids') ? { mode: 'none' } : settings.antiWick));
+      setTfs((cfg.stochTimeframes as StochTf[]) ?? settings.stochResume.timeframes);
+      setRequired(cfg.stochRequired ?? settings.stochResume.required);
+      const cid = cfg.stochCondId ?? 'smart';
+      setCondId(cid);
+      setLevel(cfg.stochLevel ?? levelSpec(cid)?.def ?? 50);
+      setEvaluate(cfg.stochEvaluate ?? settings.stochResume.evaluate);
+      setCombineAnd(cfg.combineAnd ?? false);
+      setTimerMs(cfg.timerMs ?? 30 * 60_000);
+      setTimerMode(cfg.timerMode ?? 'whichever_first');
+      setAskFirst(cfg.askFirst ?? settings.askFirst);
+    },
+    [settings],
+  );
 
   const toggleKind = (k: ResumeKind) =>
     setKinds((prev) => {
       const n = new Set(prev);
       if (k === 'manual') return new Set(['manual']);
       n.delete('manual');
-      if (k === 'price') n.delete('pct');
-      if (k === 'pct') n.delete('price');
+      // Price, Grids, and % are three mutually exclusive ways to define the price trigger level.
+      if (k === 'price') {
+        n.delete('grids');
+        n.delete('pct');
+      } else if (k === 'grids') {
+        n.delete('price');
+        n.delete('pct');
+        if (!prev.has('grids')) setAntiWick({ mode: 'none' });
+      } else if (k === 'pct') {
+        n.delete('price');
+        n.delete('grids');
+      }
       if (n.has(k)) n.delete(k);
       else n.add(k);
       if (!n.size) n.add('manual');
       return n;
     });
 
+  const config: SavedTriggerConfig = useMemo(
+    () => ({
+      kinds: RESUME_KINDS.filter((k) => kinds.has(k)),
+      upPrice: up,
+      downPrice: down,
+      gridsCount,
+      gridsDirection: gridsDir,
+      upPct,
+      downPct,
+      antiWick,
+      stochTimeframes: tfs,
+      stochRequired: required,
+      stochCondId: condId,
+      stochLevel: levelSpec(condId) ? level : undefined,
+      stochEvaluate: evaluate,
+      combineAnd,
+      timerMs,
+      timerMode,
+      askFirst,
+    }),
+    [
+      kinds,
+      up,
+      down,
+      gridsCount,
+      gridsDir,
+      upPct,
+      downPct,
+      antiWick,
+      tfs,
+      required,
+      condId,
+      level,
+      evaluate,
+      combineAnd,
+      timerMs,
+      timerMode,
+      askFirst,
+    ],
+  );
+
+  const prec = v.pricePrecision;
+  const cur = v.price ?? 0;
+  const grid = 'grid' in v.detail ? v.detail.grid : null;
+  const outside = grid && cur && (cur < grid.lower || cur > grid.upper);
+
   const result: PlanEditorResult = useMemo(() => {
     const price = v.price ?? v.pausePriceLocal ?? 0;
-    if (kinds.has('manual'))
-      return { draft: null, timerMs: null, error: null, summary: 'Stays paused until you resume it.' };
-    const draft: PlanDraft = {
-      combine: 'price_only',
-      minPauseMs: settings.stochResume.minPauseMinutes * 60_000,
-      askFirst,
+    if (kinds.has('manual')) {
+      return {
+        draft: null,
+        timerMs: null,
+        error: null,
+        summary: 'Stays paused until you resume it.',
+        warnings: [],
+      };
+    }
+    const resolved = resolveSavedTrigger(config, {
+      refPrice: price,
+      precision: prec,
+      grid,
+      move5m: v.move5m ?? 0,
+      settings,
       source: initial ? 'edited' : 'pause',
-      ...(settings.stochResume.maxWaitHours
-        ? {
-            maxWait: {
-              ms: settings.stochResume.maxWaitHours * 3_600_000,
-              outcome: settings.stochResume.maxWaitOutcome,
-            },
-          }
-        : {}),
-    };
-    let error: string | null = null;
-    const pctLevel = (s: string, sign: 1 | -1): string => {
-      const t = s.trim();
-      if (!t) return '';
-      const n = Number(t);
-      if (!Number.isFinite(n) || n <= 0) return 'x';
-      return String(levelFromPct(price, sign * n, v.pricePrecision));
-    };
-    if (kinds.has('price') || kinds.has('pct')) {
-      const isPct = kinds.has('pct');
-      const u = parseLevel(isPct ? pctLevel(upPct, 1) : up);
-      const d = parseLevel(isPct ? pctLevel(downPct, -1) : down);
-      if (isPct && u === null && d === null) error = 'Enter a % for up, down or both.';
-      if (Number.isNaN(u) || Number.isNaN(d))
-        error = isPct ? 'Enter percentages as positive numbers.' : 'Enter prices as positive numbers.';
-      else {
-        try {
-          validatePriceTrigger(u, d, price);
-        } catch (e) {
-          if (e instanceof TriggerValidationError) error = e.message;
-        }
-      }
-      draft.price = {
-        up: Number.isNaN(u) ? null : u,
-        down: Number.isNaN(d) ? null : d,
-        executor: 'device',
-        antiWick,
+    });
+    const draft = resolved.draft;
+    if (!draft) {
+      return {
+        draft: null,
+        timerMs: null,
+        error: resolved.error,
+        summary: 'Stays paused until you resume it.',
+        warnings: resolved.warnings,
       };
     }
-    if (kinds.has('stoch')) {
-      if (!tfs.length) error = error ?? 'Pick at least one timeframe.';
-      const c = CONDITIONS.find((x) => x.id === condId)!.c;
-      const condition: StochCondition =
-        c === 'smart'
-          ? smartDefaultCondition(v.move5m ?? 0)
-          : levelSpec(condId)
-            ? ({ ...c, level } as StochCondition)
-            : c;
-      draft.stoch = {
-        timeframes: tfs,
-        required: Math.min(required, Math.max(1, tfs.length)) as 1 | 2 | 3,
-        condition,
-        evaluate,
-      };
-    }
-    const combine: CombineMode =
-      draft.price && draft.stoch
-        ? combineAnd
-          ? 'stoch_and_price'
-          : 'stoch_or_price'
-        : draft.stoch
-          ? 'stoch_only'
-          : 'price_only';
-    draft.combine = combine;
-    if (kinds.has('timer')) draft.timer = { at: Date.now() + timerMs, mode: timerMode };
     const bits: string[] = [];
-    if (draft.price)
-      bits.push(
-        `price ${[draft.price.up ? `≥ ${draft.price.up}` : '', draft.price.down ? `≤ ${draft.price.down}` : ''].filter(Boolean).join(' / ')}`,
-      );
-    if (draft.stoch)
+    if (draft.price) {
+      const lvStr = [
+        draft.price.up !== null ? `≥ ${draft.price.up.toFixed(prec)}` : '',
+        draft.price.down !== null ? `≤ ${draft.price.down.toFixed(prec)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' / ');
+      if (kinds.has('grids')) {
+        const gLabel = gridsCount === 1 ? 'next grid line' : `${gridsCount} grids`;
+        bits.push(`${gLabel}${lvStr ? ` (${lvStr})` : ''}`);
+      } else {
+        bits.push(`price ${lvStr}`);
+      }
+    }
+    if (draft.stoch) {
       bits.push(`${draft.stoch.timeframes.join('/')} ${describeCondition(draft.stoch.condition)}`);
-    let summary = bits.join(combine === 'stoch_and_price' ? ' and ' : ' or ');
-    if (draft.timer)
+    }
+    let summary = bits.join(draft.combine === 'stoch_and_price' ? ' and ' : ' or ');
+    if (draft.timer) {
+      const tLabel = TIMERS.find((t) => t.ms === timerMs)?.label ?? `${Math.round(timerMs / 60_000)}m`;
       summary = summary
-        ? `${summary} ${timerMode === 'only_after' ? `(only after ${TIMERS.find((t) => t.ms === timerMs)?.label ?? ''})` : `or in ${TIMERS.find((t) => t.ms === timerMs)?.label ?? ''}`}`
-        : `in ${TIMERS.find((t) => t.ms === timerMs)?.label ?? ''}`;
+        ? `${summary} ${timerMode === 'only_after' ? `(only after ${tLabel})` : `or in ${tLabel}`}`
+        : `in ${tLabel}`;
+    }
     const exec = priceExecutorFor(draft);
     const where =
       exec === 'pionex' && !draft.stoch && !draft.timer
@@ -268,34 +365,33 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
           ? 'Pionex watches the price level; the rest is watched on this device while the app is open.'
           : 'Watched on this device while the app is open.';
     summary = `Resume when ${summary}.${askFirst ? ' Asks you first.' : ''} ${where}`;
-    return { draft, timerMs: kinds.has('timer') ? timerMs : null, error, summary };
+    return {
+      draft,
+      timerMs: resolved.timerMs,
+      error: resolved.error,
+      summary,
+      warnings: resolved.warnings,
+      gridLines: resolved.gridLines,
+    };
   }, [
+    config,
     kinds,
-    up,
-    down,
-    upPct,
-    downPct,
-    antiWick,
-    tfs,
-    required,
-    condId,
-    level,
-    evaluate,
-    combineAnd,
+    gridsCount,
     timerMs,
     timerMode,
     askFirst,
     v.price,
     v.pausePriceLocal,
     v.move5m,
+    prec,
+    grid,
     initial,
     settings,
   ]);
 
-  const prec = v.pricePrecision;
-  const cur = v.price ?? 0;
-  const grid = 'grid' in v.detail ? v.detail.grid : null;
-  const outside = grid && cur && (cur < grid.lower || cur > grid.upper);
+  const hasPriceMode = kinds.has('price') || kinds.has('grids') || kinds.has('pct');
+  const stepGrids = (d: number) =>
+    setGridsCount((g) => Math.min(MAX_GRID_PAUSE, Math.max(1, g + d)));
 
   const antiWickUi = (
     <>
@@ -331,31 +427,34 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
     </>
   );
 
+  const showDefaultToggle = options.showMakeDefault !== false && !kinds.has('manual');
+
   const ui = (
     <div className="space-y-4">
       <div>
         <TipHeading label="Auto-resume">
-          <b>None</b>: stays paused until you resume it. <b>Price</b>: resumes when price reaches a level you
-          set. <b>%</b>: resumes when price moves a set percent up or down from now. <b>Stoch RSI</b>: resumes
-          when momentum turns (see below). <b>Timer</b>: resumes after a set time. Pick more than one and they
-          work together.
+          <b>None</b>: stays paused until you resume it. <b>Price</b>: resumes at an exact price level.{' '}
+          <b>Grids</b>: resumes after price crosses a set number of grid lines. <b>%</b>: resumes after a
+          percent move. <b>Stoch RSI</b>: resumes when momentum turns. <b>Timer</b>: resumes after a set time.
+          Combine multiple options so they work together.
         </TipHeading>
         <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Auto-resume options">
-          {(['manual', 'price', 'pct', 'stoch', 'timer'] as ResumeKind[]).map((k) => (
+          {RESUME_KINDS.map((k) => (
             <button
               key={k}
+              type="button"
               aria-pressed={kinds.has(k)}
               onClick={() => toggleKind(k)}
               className={`min-h-[40px] rounded-full border px-3.5 text-[13px] font-medium ${kinds.has(k) ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong text-muted'}`}
             >
-              {{ manual: 'None', price: 'Price', pct: '%', stoch: 'Stoch RSI', timer: 'Timer' }[k]}
+              {RESUME_LABELS[k]}
             </button>
           ))}
         </div>
       </div>
 
       {kinds.has('price') && (
-        <div className="space-y-2 rounded-2xl bg-surface-2 p-3">
+        <div className="space-y-2 rounded-2xl bg-surface-2 p-3" data-testid="price-panel">
           <div className="flex items-center justify-between text-[12px] text-muted">
             <span>Price now</span>
             <span className="num text-text">{fmtPrice(cur, prec)}</span>
@@ -398,6 +497,7 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             {[0.5, 1, 2, 3].map((pct) => (
               <button
                 key={pct}
+                type="button"
                 className="min-h-[36px] rounded-full border border-border-strong px-3 text-[12px]"
                 onClick={() => {
                   setUp(String(levelFromPct(cur, pct, prec)));
@@ -409,6 +509,7 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             ))}
             {outside && grid && (
               <button
+                type="button"
                 className="min-h-[36px] rounded-full border border-accent px-3 text-[12px] text-accent"
                 onClick={() => {
                   const p = backInRangePreset(grid, cur);
@@ -420,6 +521,88 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
               </button>
             )}
           </div>
+          {antiWickUi}
+        </div>
+      )}
+
+      {kinds.has('grids') && (
+        <div className="space-y-3 rounded-2xl bg-surface-2 p-3" data-testid="grid-pause">
+          <div className="flex items-center justify-between text-[12px] text-muted">
+            <span>Grid lines to pass</span>
+            <span className="num text-text">Price now {fmtPrice(cur, prec)}</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {GRID_PAUSE_PRESETS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setGridsCount(c)}
+                aria-pressed={gridsCount === c}
+                className={`min-h-[40px] rounded-full border text-[13px] ${gridsCount === c ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong'}`}
+              >
+                {c === 1 ? 'Instant' : `${c} grids`}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => stepGrids(-1)}
+              disabled={gridsCount <= 1}
+              aria-label="Fewer grids"
+              data-testid="grids-down"
+              className="h-12 w-16 rounded-xl border border-border-strong bg-surface text-[18px] disabled:opacity-40"
+            >
+              ▼
+            </button>
+            <div className="flex h-12 flex-1 items-baseline justify-center gap-1.5 rounded-xl border border-border-strong bg-surface pt-2.5">
+              <span className="num text-[20px] leading-none" data-testid="grids-value">
+                {gridsCount}
+              </span>
+              <span className="text-[13px] text-muted">
+                {gridsCount === 1 ? 'grid' : 'grids'} to pass
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => stepGrids(1)}
+              disabled={gridsCount >= MAX_GRID_PAUSE}
+              aria-label="More grids"
+              data-testid="grids-up"
+              className="h-12 w-16 rounded-xl border border-border-strong bg-surface text-[18px] disabled:opacity-40"
+            >
+              ▲
+            </button>
+          </div>
+          <Segmented
+            size="sm"
+            value={gridsDir}
+            options={[
+              { value: 'up', label: 'Up ▲' },
+              { value: 'down', label: 'Down ▼' },
+              { value: 'either', label: 'Either ↕' },
+            ]}
+            onChange={setGridsDir}
+            label="Grid direction"
+          />
+          {!result.error && result.gridLines && (
+            <p className="text-[12px] text-muted" data-testid="grid-pause-preview">
+              Resumes once price is just past the{' '}
+              {gridsCount === 1 ? 'next grid line' : `${ordinal(gridsCount)} grid line`}{' '}
+              {[
+                result.gridLines.up !== null ? `up (${fmtPrice(result.gridLines.up, prec)})` : null,
+                result.gridLines.down !== null ? `down (${fmtPrice(result.gridLines.down, prec)})` : null,
+              ]
+                .filter(Boolean)
+                .join(' or ')}
+              .
+            </p>
+          )}
+          {result.warnings.map((w) => (
+            <p key={w} className="text-[12px] text-warn">
+              {w}
+            </p>
+          ))}
           {antiWickUi}
         </div>
       )}
@@ -466,6 +649,7 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             {[0.5, 1, 2, 3, 5].map((pct) => (
               <button
                 key={pct}
+                type="button"
                 className="min-h-[36px] rounded-full border border-border-strong px-3 text-[12px]"
                 onClick={() => {
                   setUpPct(String(pct));
@@ -481,7 +665,7 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
       )}
 
       {kinds.has('stoch') && (
-        <div className="space-y-2 rounded-2xl bg-surface-2 p-3">
+        <div className="space-y-2 rounded-2xl bg-surface-2 p-3" data-testid="stoch-panel">
           <TipHeading label="Timeframes">
             Which candles to watch. 5m reacts fastest but is noisy; 1h is slower and steadier. The number is
             Stoch RSI %K right now (0–100): above 80 is overbought, below 20 oversold.
@@ -490,6 +674,7 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             {(['5m', '15m', '1h'] as StochTf[]).map((tf) => (
               <button
                 key={tf}
+                type="button"
                 aria-pressed={tfs.includes(tf)}
                 onClick={() => setTfs((t) => (t.includes(tf) ? t.filter((x) => x !== tf) : [...t, tf]))}
                 className={`min-h-[36px] flex-1 rounded-full border text-[12px] ${tfs.includes(tf) ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong text-muted'}`}
@@ -584,7 +769,7 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
               );
             })()}
           <TipHeading label="Check">
-            <b>On candle close</b>: only counts once the candle has finished, so a brief spike can't trigger
+            <b>On candle close</b>: only counts once the candle has finished, so a brief spike can&apos;t trigger
             it.
             <b> Live</b>: checks the candle still forming; faster, but the reading can change (repaint) before
             the candle closes.
@@ -599,13 +784,13 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             ]}
             onChange={setEvaluate}
           />
-          {(kinds.has('price') || kinds.has('pct')) && (
+          {hasPriceMode && (
             <TipHeading label="Combine with price">
-              <b>OR</b>: whichever happens first resumes the bot. <b>AND</b>: both the price level and the
+              <b>OR</b>: whichever happens first resumes the bot. <b>AND</b>: both the price/grid level and the
               Stoch RSI condition must be true.
             </TipHeading>
           )}
-          {(kinds.has('price') || kinds.has('pct')) && (
+          {hasPriceMode && (
             <Segmented
               size="sm"
               label="Combine"
@@ -621,7 +806,7 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
       )}
 
       {kinds.has('timer') && (
-        <div className="space-y-2 rounded-2xl bg-surface-2 p-3">
+        <div className="space-y-2 rounded-2xl bg-surface-2 p-3" data-testid="timer-panel">
           <TipHeading label="Timer">
             Resume after this long. <b>Whichever first</b>: the timer or your other trigger, whichever comes
             first. <b>Only after timer</b>: your other trigger only counts once the time is up.
@@ -633,7 +818,7 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
             options={TIMERS.map((t) => ({ value: String(t.ms), label: t.label }))}
             onChange={(x) => setTimerMs(Number(x))}
           />
-          {(kinds.has('price') || kinds.has('pct') || kinds.has('stoch')) && (
+          {(hasPriceMode || kinds.has('stoch')) && (
             <Segmented
               size="sm"
               label="Timer mode"
@@ -656,6 +841,14 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
           hint="Sends a reminder instead of resuming by itself."
         />
       )}
+      {showDefaultToggle && (
+        <Toggle
+          checked={makeDefault}
+          onChange={setMakeDefault}
+          label={`Make this the default for ${short(v.detail.symbol)}`}
+          hint="Saves to your Custom pause profile and uses it on long press."
+        />
+      )}
       <p className={`text-[13px] ${result.error ? 'text-down' : 'text-muted'}`} data-testid="plan-summary">
         {result.error ?? result.summary}
       </p>
@@ -669,5 +862,5 @@ export function usePlanEditor(v: BotView, initial?: ResumePlan | null) {
         )}
     </div>
   );
-  return { ui, result };
+  return { ui, result, config, makeDefault, setMakeDefault, loadConfig };
 }

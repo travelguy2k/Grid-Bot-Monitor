@@ -278,18 +278,12 @@ export function Settings() {
         <Toggle
           checked={s.stochResume.enabled}
           onChange={(enabled) => set({ stochResume: { ...s.stochResume, enabled } })}
-          label="Add Stoch RSI to Quick Pause"
+          label="Include Stoch RSI in new % profiles"
           hint="Smart default: after a spike up, resume when 5m %K falls out of overbought (and the reverse)."
         />
         <p className="mt-1 text-[12px] text-faint">
-          Quick Pause default: {s.quickPause.global.offset.value}
-          {s.quickPause.global.offset.kind === 'pct'
-            ? '%'
-            : s.quickPause.global.offset.kind === 'grids'
-              ? ' grids'
-              : ''}{' '}
-          {s.quickPause.global.direction}. Per-symbol defaults:{' '}
-          {Object.keys(s.quickPause.perSymbol).join(', ') || 'none'}. Change them from the Quick Pause sheet.
+          Each symbol keeps 4 saved trigger profiles (Price, Grids, %, Stoch RSI) plus a customizable grid-line
+          pause default. Tap <b>Custom</b> or <b>Next line</b> on any bot card to edit them.
         </p>
       </Card>
 

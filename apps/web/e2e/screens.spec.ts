@@ -49,6 +49,11 @@ test('pause sheet, quick pause with undo-able toast, then resume', async ({ page
   await openDemo(page);
   await page.getByTestId('pause-XRP').click();
   await expect(page.getByTestId('pause-sheet')).toBeVisible();
+  const resumeBtns = await page
+    .getByRole('group', { name: 'Auto-resume options' })
+    .getByRole('button')
+    .allTextContents();
+  expect(resumeBtns).toEqual(['None', 'Price', 'Grids', '%', 'Stoch RSI', 'Timer']);
   await page.getByRole('button', { name: 'Price', exact: true }).click();
   await page.getByRole('button', { name: '±1%' }).click();
   await expect(page.getByTestId('plan-summary')).toContainText('Pionex watches it');
@@ -56,7 +61,7 @@ test('pause sheet, quick pause with undo-able toast, then resume', async ({ page
   await page.keyboard.press('Escape');
 
   await hold(page, 'quick-XRP');
-  await expect(page.getByTestId('toast')).toContainText('Quick paused XRP', { timeout: 15_000 });
+  await expect(page.getByTestId('toast')).toContainText('Paused XRP · resumes on', { timeout: 15_000 });
   await expect(page.getByTestId('paused-panel')).toBeVisible();
   await expect(page.getByTestId('bot-card-XRP').getByTestId('paused-counter')).toBeVisible();
   await expect(page.getByTestId('bot-card-XRP').getByTestId('paused-stoch-marker-5m')).toHaveAttribute(
@@ -77,13 +82,17 @@ test('pause sheet, quick pause with undo-able toast, then resume', async ({ page
   await expect(page.getByTestId('bot-card-XRP').getByText('Running')).toBeVisible({ timeout: 15_000 });
 });
 
-test('quick pause for a number of grids: presets, arrows, Instant', async ({ page }) => {
+test('custom pause: 4 saved profiles, multi-trigger grids + presets, arrows, Instant', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openDemo(page);
   await hold(page, 'quick-XRP', 120);
   const sheet = page.getByTestId('quick-sheet');
   await expect(sheet).toBeVisible();
-  await sheet.getByRole('radio', { name: 'Grids' }).click();
+  // All 4 saved trigger profiles are available: Price, Grids, %, Stoch RSI.
+  for (const slot of ['price', 'grids', 'pct', 'stoch']) {
+    await expect(sheet.getByTestId(`profile-tab-${slot}`)).toBeVisible();
+  }
+  await sheet.getByTestId('profile-tab-grids').click();
   await expect(sheet.getByTestId('grids-value')).toHaveText('2');
   await sheet.getByRole('button', { name: '5 grids' }).click();
   await expect(sheet.getByTestId('grids-value')).toHaveText('5');
@@ -98,9 +107,14 @@ test('quick pause for a number of grids: presets, arrows, Instant', async ({ pag
   await expect(sheet.getByTestId('grids-down')).toBeDisabled();
   await expect(sheet.getByTestId('grid-pause-preview')).toContainText('next grid line');
   await sheet.getByRole('button', { name: '10 grids' }).click();
+  // Multiple triggers can be combined inside a saved profile (e.g. Grids + Stoch RSI).
+  await sheet.getByRole('group', { name: 'Auto-resume options' }).getByRole('button', { name: 'Stoch RSI' }).click();
+  await expect(sheet.getByTestId('stoch-panel')).toBeVisible();
   await page.screenshot({ path: `${OUT}/quick-grids-390.png` });
   await hold(page, 'confirm-quick');
-  await expect(page.getByTestId('toast')).toContainText('resumes after 10 grids', { timeout: 15_000 });
+  await expect(page.getByTestId('toast')).toContainText('Paused XRP · resumes on ±10g + Stoch', {
+    timeout: 15_000,
+  });
 });
 
 test('a short tap never pauses', async ({ page }) => {
@@ -136,11 +150,16 @@ test('widget previews', async ({ page }) => {
   await page.getByTestId('widgets').screenshot({ path: `${OUT}/widgets-mac.png` });
 });
 
-test('pause at next grid line, then resume at next grid line', async ({ page }) => {
+test('pause at grid lines (customizable count), then resume at next grid line', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openDemo(page);
   await page.getByTestId('pause-XRP').click();
-  await page.getByRole('radio', { name: 'At next grid line' }).click();
+  await page.getByRole('radio', { name: 'At grid lines' }).click();
+  await expect(page.getByTestId('line-grids-value')).toHaveText('1');
+  await page.getByTestId('line-grids-up').click();
+  await expect(page.getByTestId('line-grids-value')).toHaveText('2');
+  await page.getByTestId('line-grids-down').click();
+  await expect(page.getByTestId('line-grids-value')).toHaveText('1');
   await expect(page.getByTestId('line-pause-preview')).toContainText('buy line');
   await expect(page.getByTestId('line-pause-preview')).toContainText('sell line');
   await page.screenshot({ path: `${OUT}/sheet-pause-line-390.png` });

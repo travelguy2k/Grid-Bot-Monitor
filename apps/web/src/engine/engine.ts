@@ -16,6 +16,7 @@ import {
   evaluatePlan,
   finalDayApr,
   dayLengthMs,
+  linesAway,
   nextLines,
   priceExecutorFor,
   quickPauseDefaultFor,
@@ -68,6 +69,17 @@ import {
 import { relayTransport } from '../platform/transport';
 import { dataCheckText, recordingTransport } from './dataCheck';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
+import {
+  getLinePauseDefault,
+  getSymbolProfiles,
+  resolveSavedTrigger,
+  summarizeTriggerProfile,
+  symbolKey,
+  type LinePauseDefault,
+  type SavedTriggerConfig,
+  type SymbolTriggerProfiles,
+  type TriggerProfileSlot,
+} from './triggerProfiles';
 import { Store } from './store';
 import { playChime } from '../ui/chime';
 
@@ -92,6 +104,8 @@ export interface PlanRuntime {
 
 export interface ArmedPause {
   side: 'buy' | 'sell' | 'either';
+  /** Number of grid lines to cross (1 = next line). */
+  grids?: number;
   /** Pause once price is at or below / at or above these (just past the line). */
   down: number | null;
   up: number | null;
@@ -1286,6 +1300,7 @@ export class Engine {
       keepStopLoss?: boolean;
       plan?: Omit<ResumePlan, 'id' | 'botId' | 'symbol' | 'createdAt' | 'reference'> | null;
       quick?: { offset: QuickPauseOffset; direction: Direction } | null;
+      profile?: SavedTriggerConfig | null;
       timerMs?: number | null;
     } = {},
   ): Promise<boolean> {
@@ -1294,13 +1309,14 @@ export class Engine {
     if (!v || v.detail.kind !== 'futures_grid' || !this.controller) return false;
     const bot = v.detail;
     const move5m = v.move5m ?? 0;
+    const isCustom = !!(opts.quick || opts.profile);
     desktopLog(`pause ${bot.symbol} start`);
     this.patchBot(botId, { pending: 'pausing', lastError: null });
     const r = await settle(
       this.controller.pause(bot, {
         keepTakeProfit: opts.keepTakeProfit ?? true,
         keepStopLoss: opts.keepStopLoss ?? true,
-        action: opts.quick ? 'quick_pause' : 'pause',
+        action: isCustom ? 'quick_pause' : 'pause',
       }),
     );
     if (!r.ok) {
@@ -1328,13 +1344,60 @@ export class Engine {
     this.activity(
       'pause',
       bot.symbol,
-      `${opts.quick ? 'Quick paused' : 'Paused'} at ${ref.toFixed(v.pricePrecision)}`,
+      `${isCustom ? 'Custom paused' : 'Paused'} at ${ref.toFixed(v.pricePrecision)}`,
     );
 
     let plan: ResumePlan | null = null;
     const settings = this.store.get().settings;
     let announce = (): void => this.toast(`Paused ${short(bot.symbol)}`, 'warn');
-    if (opts.quick) {
+    if (opts.profile) {
+      const resolved = resolveSavedTrigger(opts.profile, {
+        refPrice: ref,
+        precision: v.pricePrecision,
+        grid: bot.grid,
+        move5m,
+        settings,
+        source: 'quick_pause',
+      });
+      if (resolved.error) {
+        this.toast(
+          `Paused ${short(bot.symbol)}, but auto-resume was not set: ${resolved.error}`,
+          'down',
+          { label: 'Set', botId, kind: 'edit_trigger' },
+          8_000,
+        );
+        return true;
+      }
+      if (resolved.draft) {
+        plan = {
+          ...this.basePlan(botId, bot.symbol, ref, r.confirmedAt ?? Date.now(), 'quick_pause'),
+          ...resolved.draft,
+        };
+        if (resolved.timerMs) {
+          plan.timer = {
+            at: Date.now() + resolved.timerMs,
+            mode: resolved.draft.timer?.mode ?? 'whichever_first',
+          };
+        }
+        const label = summarizeTriggerProfile(opts.profile);
+        const levels = plan.price
+          ? [
+              plan.price.up !== null ? `≥ ${plan.price.up.toFixed(v.pricePrecision)}` : null,
+              plan.price.down !== null ? `≤ ${plan.price.down.toFixed(v.pricePrecision)}` : null,
+            ]
+              .filter(Boolean)
+              .join(' / ')
+          : '';
+        const detail = levels ? `${label} (${levels})` : label;
+        announce = () =>
+          this.toast(
+            `Paused ${short(bot.symbol)} · resumes on ${detail}`,
+            'warn',
+            { label: 'Edit', botId, kind: 'edit_trigger' },
+            5_000,
+          );
+      }
+    } else if (opts.quick) {
       let lv;
       try {
         lv = quickPauseLevels(ref, opts.quick.offset, opts.quick.direction, v.pricePrecision, bot.grid);
@@ -1423,27 +1486,48 @@ export class Engine {
     plan.combine = plan.price ? d.combine : 'stoch_only';
   }
 
-  /** The lines "pause at next grid line" would use right now. */
-  pauseLinesFor(botId: string) {
+  /** The lines "pause after X grids" would use right now (1 = next grid line on the gauge). */
+  pauseLinesFor(botId: string, grids = 1) {
     const v = this.store.get().bots[botId];
     if (!v || !('grid' in v.detail) || !v.price) return null;
-    return nextLines(v.detail.grid, v.price, 'gauge');
+    const n = Math.min(50, Math.max(1, Math.round(grids)));
+    return n === 1 ? nextLines(v.detail.grid, v.price, 'gauge') : linesAway(v.detail.grid, v.price, n, 0.05);
+  }
+
+  linePauseDefault(botId: string): LinePauseDefault {
+    const v = this.store.get().bots[botId];
+    if (!v) return { grids: 1, side: 'either' };
+    return getLinePauseDefault(v.detail.symbol, this.store.get().settings);
+  }
+
+  async saveLinePauseDefault(symbol: string, def: LinePauseDefault): Promise<void> {
+    const s = this.store.get().settings;
+    const key = symbolKey(symbol);
+    await this.updateSettings({
+      linePause: {
+        ...s.linePause,
+        [key]: { grids: Math.min(50, Math.max(1, Math.round(def.grids))), side: def.side },
+      },
+    });
   }
 
   /**
-   * Pause as soon as price crosses the next buy and/or sell line. Sent to Pionex as a conditional
-   * pause, so it fires even with the app closed. If Pionex refuses it, the app watches instead.
+   * Pause as soon as price crosses `grids` buy and/or sell lines (default 1 = next grid line).
+   * Sent to Pionex as a conditional pause, so it fires even with the app closed.
    */
   async armLinePause(
     botId: string,
     side: ArmedPause['side'],
     opts: { keepTakeProfit: boolean; keepStopLoss: boolean },
+    grids = 1,
   ): Promise<boolean> {
     const v = this.store.get().bots[botId];
-    const n = this.pauseLinesFor(botId);
+    const count = Math.min(50, Math.max(1, Math.round(grids)));
+    const n = this.pauseLinesFor(botId, count);
     if (!v || !n || v.detail.kind !== 'futures_grid') return false;
     const armed: ArmedPause = {
       side,
+      grids: count,
       down: side === 'sell' ? null : n.down,
       up: side === 'buy' ? null : n.up,
       downLine: side === 'sell' ? null : n.downLine,
@@ -1460,6 +1544,7 @@ export class Engine {
     ]
       .filter(Boolean)
       .join(' or ');
+    const span = count === 1 ? '' : ` (${count} grids)`;
     let note = 'Pionex watches it, even with the app closed.';
     if (this.controller) {
       this.patchBot(botId, { armedPause: { ...armed, executor: 'pionex' } });
@@ -1477,11 +1562,11 @@ export class Engine {
         note = `Pionex refused the pause trigger (${r.message}), so this ${deviceWord()} watches it while the app is open.`;
     } else note = 'Watched while the app is open.';
     this.patchBot(botId, { armedPause: armed });
-    this.toast(`${short(v.detail.symbol)} pauses at the ${at}. ${note}`, 'warn', undefined, 6_000);
+    this.toast(`${short(v.detail.symbol)} pauses at the ${at}${span}. ${note}`, 'warn', undefined, 6_000);
     this.activity(
       'pause',
       v.detail.symbol,
-      `Armed: pause at the ${at} (${armed.executor === 'pionex' ? 'Pionex' : 'this device'})`,
+      `Armed: pause at the ${at}${span} (${armed.executor === 'pionex' ? 'Pionex' : 'this device'})`,
     );
     return true;
   }
@@ -1491,7 +1576,7 @@ export class Engine {
     const v = this.store.get().bots[botId];
     if (v?.armedPause?.executor === 'pionex') {
       this.toast(
-        "Pionex's API can't cancel a pause trigger. Cancel it in the Pionex app (open the bot, then its pause settings); GridWatch updates within a few seconds.",
+        "Pionex's API can't cancel a pause trigger. Cancel it in the Pionex app (open the bot, then its pause settings); GridPilot updates within a few seconds.",
         'warn',
         undefined,
         9_000,
@@ -1526,11 +1611,55 @@ export class Engine {
     return quickPauseDefaultFor(v.detail.symbol.replace(/_PERP$/, ''), this.store.get().settings.quickPause);
   }
 
+  triggerProfiles(botId: string): SymbolTriggerProfiles {
+    const v = this.store.get().bots[botId]!;
+    return getSymbolProfiles(v.detail.symbol, this.store.get().settings);
+  }
+
+  defaultTriggerProfile(botId: string): { slot: TriggerProfileSlot; config: SavedTriggerConfig } {
+    const all = this.triggerProfiles(botId);
+    return { slot: all.defaultSlot, config: all.profiles[all.defaultSlot] };
+  }
+
+  async saveTriggerProfile(
+    symbol: string,
+    slot: TriggerProfileSlot,
+    config: SavedTriggerConfig,
+    makeDefault = false,
+  ): Promise<void> {
+    const s = this.store.get().settings;
+    const key = symbolKey(symbol);
+    const cur = getSymbolProfiles(symbol, s);
+    await this.updateSettings({
+      triggerProfiles: {
+        ...s.triggerProfiles,
+        [key]: {
+          defaultSlot: makeDefault ? slot : cur.defaultSlot,
+          profiles: { ...cur.profiles, [slot]: { ...config, kinds: [...config.kinds] } },
+        },
+      },
+    });
+  }
+
+  async customPause(
+    botId: string,
+    override?: SavedTriggerConfig,
+    opts?: { keepTakeProfit?: boolean; keepStopLoss?: boolean },
+  ): Promise<boolean> {
+    const profile = override ?? this.defaultTriggerProfile(botId).config;
+    return this.pause(botId, {
+      keepTakeProfit: opts?.keepTakeProfit ?? true,
+      keepStopLoss: opts?.keepStopLoss ?? true,
+      profile,
+    });
+  }
+
   async quickPause(
     botId: string,
     override?: { offset: QuickPauseOffset; direction: Direction },
   ): Promise<boolean> {
-    return this.pause(botId, { quick: override ?? this.quickDefaults(botId) });
+    if (override) return this.pause(botId, { quick: override });
+    return this.customPause(botId);
   }
 
   /** Arm a resume plan. Plain price triggers go to Pionex; the rest is watched here. */

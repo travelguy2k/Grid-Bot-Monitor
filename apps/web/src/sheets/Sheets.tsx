@@ -1,20 +1,20 @@
 import { useEffect, useState } from 'react';
 import {
-  DEFAULT_QUICK_PAUSE,
   GRID_PAUSE_PRESETS,
   MAX_GRID_PAUSE,
-  QuickPauseError,
   averages,
   describeCondition,
-  describeLevels,
   nextLines,
-  quickPauseLevels,
   summarizePlan,
-  type Direction,
-  type QuickPauseOffset,
   type Timeframe,
 } from '@gridwatch/core';
 import { engine, short, type BotView } from '../engine/engine';
+import {
+  PROFILE_LABELS,
+  PROFILE_SLOTS,
+  inferProfileSlot,
+  type TriggerProfileSlot,
+} from '../engine/triggerProfiles';
 import { useStore } from '../engine/store';
 import { verifyPassphrase } from '../engine/vault';
 import { PriceChart } from '../ui/PriceChart';
@@ -45,16 +45,23 @@ function useBot(id: string): BotView | undefined {
 
 function PauseSheet({ botId, line = false }: { botId: string; line?: boolean }) {
   const v = useBot(botId);
+  const lineDef = engine.linePauseDefault(botId);
   const [keepTp, setKeepTp] = useState(true);
   const [keepSl, setKeepSl] = useState(true);
   const [when, setWhen] = useState<'now' | 'line'>(line ? 'line' : 'now');
-  const [side, setSide] = useState<'buy' | 'sell' | 'either'>('either');
+  const [side, setSide] = useState<'buy' | 'sell' | 'either'>(lineDef.side);
+  const [lineGrids, setLineGrids] = useState<number>(lineDef.grids);
+  const [saveLineDefault, setSaveLineDefault] = useState(false);
   const editor = usePlanEditor(v!);
   if (!v || v.detail.kind !== 'futures_grid') return null;
   const blocked = engine.controlsBlockedReason(botId);
   const { draft, timerMs, error } = editor.result;
-  const lines = engine.pauseLinesFor(botId);
+  const lines = engine.pauseLinesFor(botId, lineGrids);
   const prec = v.pricePrecision;
+  const stepLineGrids = (d: number) => setLineGrids((g) => Math.min(MAX_GRID_PAUSE, Math.max(1, g + d)));
+  const hasLineTarget =
+    !!lines &&
+    ((side !== 'sell' && lines.downLine !== null) || (side !== 'buy' && lines.upLine !== null));
   return (
     <BottomSheet open onClose={close} title={`Pause ${short(v.detail.symbol)}`} testId="pause-sheet">
       <div className="space-y-4">
@@ -72,37 +79,95 @@ function PauseSheet({ botId, line = false }: { botId: string; line?: boolean }) 
             value={when}
             options={[
               { value: 'now', label: 'Now' },
-              { value: 'line', label: 'At next grid line' },
+              { value: 'line', label: 'At grid lines' },
             ]}
             onChange={setWhen}
           />
           {when === 'line' && (
-            <>
+            <div className="space-y-3 rounded-2xl bg-surface-2 p-3" data-testid="line-pause-panel">
+              <div className="grid grid-cols-4 gap-1.5">
+                {GRID_PAUSE_PRESETS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setLineGrids(c)}
+                    aria-pressed={lineGrids === c}
+                    className={`min-h-[40px] rounded-full border text-[13px] ${lineGrids === c ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong'}`}
+                  >
+                    {c === 1 ? 'Next line' : `${c} grids`}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => stepLineGrids(-1)}
+                  disabled={lineGrids <= 1}
+                  aria-label="Fewer pause grids"
+                  data-testid="line-grids-down"
+                  className="h-12 w-16 rounded-xl border border-border-strong bg-surface text-[18px] disabled:opacity-40"
+                >
+                  ▼
+                </button>
+                <div className="flex h-12 flex-1 items-baseline justify-center gap-1.5 rounded-xl border border-border-strong bg-surface pt-2.5">
+                  <span className="num text-[20px] leading-none" data-testid="line-grids-value">
+                    {lineGrids}
+                  </span>
+                  <span className="text-[13px] text-muted">
+                    {lineGrids === 1 ? 'grid' : 'grids'} crossed
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => stepLineGrids(1)}
+                  disabled={lineGrids >= MAX_GRID_PAUSE}
+                  aria-label="More pause grids"
+                  data-testid="line-grids-up"
+                  className="h-12 w-16 rounded-xl border border-border-strong bg-surface text-[18px] disabled:opacity-40"
+                >
+                  ▲
+                </button>
+              </div>
               <Segmented
                 value={side}
                 options={[
-                  { value: 'buy', label: 'Buy line ↓' },
-                  { value: 'either', label: 'Either' },
-                  { value: 'sell', label: 'Sell line ↑' },
+                  { value: 'buy', label: 'Down ↓' },
+                  { value: 'either', label: 'Either ↕' },
+                  { value: 'sell', label: 'Up ↑' },
                 ]}
                 onChange={setSide}
               />
               <p className="text-[12px] text-muted" data-testid="line-pause-preview">
-                Pauses as soon as price is just past the{' '}
-                {[
-                  side !== 'sell' && lines?.downLine != null
-                    ? `buy line ${fmtPrice(lines.downLine, prec)}`
-                    : null,
-                  side !== 'buy' && lines?.upLine != null
-                    ? `sell line ${fmtPrice(lines.upLine, prec)}`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' or ')}
-                , so that line has filled. Sent to Pionex, so it fires even with the app closed. Pionex's API
-                can't cancel it afterwards: cancel in the Pionex app.
+                {hasLineTarget ? (
+                  <>
+                    Pauses once price crosses{' '}
+                    {lineGrids === 1 ? 'the next ' : `${lineGrids} grids to the `}
+                    {[
+                      side !== 'sell' && lines?.downLine != null
+                        ? `buy line ${fmtPrice(lines.downLine, prec)}`
+                        : null,
+                      side !== 'buy' && lines?.upLine != null
+                        ? `sell line ${fmtPrice(lines.upLine, prec)}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' or ')}
+                    . Sent to Pionex, so it fires even with the app closed. Pionex&apos;s API can&apos;t
+                    cancel it afterwards: cancel in the Pionex app.
+                  </>
+                ) : (
+                  <span className="text-down">
+                    The grid doesn&apos;t have {lineGrids} lines in that direction.
+                  </span>
+                )}
               </p>
-            </>
+              <Toggle
+                checked={saveLineDefault}
+                onChange={setSaveLineDefault}
+                label={`Make this the default for ${short(v.detail.symbol)}`}
+                hint="Used when you long-press the Next line button."
+              />
+            </div>
           )}
         </div>
         {when === 'now' && editor.ui}
@@ -111,21 +176,53 @@ function PauseSheet({ botId, line = false }: { botId: string; line?: boolean }) 
           label={when === 'now' ? 'Hold to pause' : 'Hold to arm'}
           tone="warn"
           icon={<PauseIcon />}
-          disabled={!!blocked || (when === 'now' && !!error) || !!v.pending || (when === 'line' && !lines)}
+          disabled={
+            !!blocked ||
+            (when === 'now' && !!error) ||
+            !!v.pending ||
+            (when === 'line' && !hasLineTarget)
+          }
           testId="confirm-pause"
           className="w-full"
           onHold={() =>
             engine.guarded('Pause a bot', () => {
               close();
-              if (when === 'line')
-                engine.armLinePause(botId, side, { keepTakeProfit: keepTp, keepStopLoss: keepSl });
-              else
-                void engine.pause(botId, {
-                  keepTakeProfit: keepTp,
-                  keepStopLoss: keepSl,
-                  plan: draft && (draft.price || draft.stoch) ? draft : null,
-                  timerMs,
-                });
+              if (when === 'line') {
+                if (saveLineDefault) {
+                  void engine.saveLinePauseDefault(v.detail.symbol, { grids: lineGrids, side });
+                }
+                void engine.armLinePause(
+                  botId,
+                  side,
+                  { keepTakeProfit: keepTp, keepStopLoss: keepSl },
+                  lineGrids,
+                );
+              } else {
+                if (editor.makeDefault && !editor.config.kinds.includes('manual')) {
+                  void engine.saveTriggerProfile(
+                    v.detail.symbol,
+                    inferProfileSlot(editor.config),
+                    editor.config,
+                    true,
+                  );
+                }
+                const usesRelative =
+                  editor.config.kinds.includes('grids') || editor.config.kinds.includes('pct');
+                if (usesRelative) {
+                  void engine.pause(botId, {
+                    keepTakeProfit: keepTp,
+                    keepStopLoss: keepSl,
+                    profile: editor.config,
+                  });
+                } else {
+                  void engine.pause(botId, {
+                    keepTakeProfit: keepTp,
+                    keepStopLoss: keepSl,
+                    plan: draft && (draft.price || draft.stoch) ? draft : null,
+                    timerMs,
+                  });
+                }
+              }
             })
           }
         />
@@ -134,7 +231,7 @@ function PauseSheet({ botId, line = false }: { botId: string; line?: boolean }) 
   );
 }
 
-// ------------------------------------------------------------------ Quick pause
+// ------------------------------------------------------------------ Custom pause (4 saved profiles)
 
 /** Round a price step to two significant digits, snapped to 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8 (×10ⁿ). */
 export function nicePrice(x: number, precision: number): number {
@@ -146,202 +243,108 @@ export function nicePrice(x: number, precision: number): number {
   return Number((best * 10 ** e).toFixed(Math.max(0, Math.min(precision, 10))));
 }
 
-function ordinal(n: number): string {
-  const t = n % 100;
-  const suffix = t >= 11 && t <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
-  return `${n}${suffix}`;
-}
-
-function QuickPauseSheet({ botId }: { botId: string }) {
+function CustomPauseSheet({ botId }: { botId: string }) {
   const v = useBot(botId);
-  const settings = useStore(engine.store, (s) => s.settings);
-  const def = engine.quickDefaults(botId);
-  const [kind, setKind] = useState<QuickPauseOffset['kind']>(def.offset.kind);
-  const [value, setValue] = useState(String(def.offset.value));
-  const [dir, setDir] = useState<Direction>(def.direction);
-  const [remember, setRemember] = useState(false);
+  useStore(engine.store, (s) => s.settings.triggerProfiles);
+  const symbolProfiles = engine.triggerProfiles(botId);
+  const [slot, setSlot] = useState<TriggerProfileSlot>(symbolProfiles.defaultSlot);
+  const editor = usePlanEditor(v!, null, {
+    initialConfig: symbolProfiles.profiles[symbolProfiles.defaultSlot],
+    defaultMakeDefault: true,
+  });
   if (!v || v.detail.kind !== 'futures_grid') return null;
-  const ref = v.price ?? 0;
-  let preview = '';
-  let warn: string[] = [];
-  let error: string | null = null;
-  let gridLines: { up: number | null; down: number | null } | null = null;
-  const offset: QuickPauseOffset = { kind, value: Number(value) };
-  const grids = Math.round(Number(value)) || 1;
-  const stepGrids = (d: number) => setValue(String(Math.min(MAX_GRID_PAUSE, Math.max(1, grids + d))));
-  try {
-    const lv = quickPauseLevels(ref, offset, dir, v.pricePrecision, v.detail.grid);
-    preview = describeLevels(ref, lv, v.pricePrecision);
-    warn = lv.warnings;
-    if (kind === 'grids') gridLines = { up: lv.upLine ?? null, down: lv.downLine ?? null };
-  } catch (e) {
-    error = e instanceof QuickPauseError ? e.message : 'Check the offset.';
-  }
+
+  const selectSlot = (next: TriggerProfileSlot) => {
+    if (next === slot) return;
+    // Auto-save current slot edits before switching so multi-profile editing never loses work.
+    if (!editor.result.error) {
+      void engine.saveTriggerProfile(v.detail.symbol, slot, editor.config, false);
+    }
+    setSlot(next);
+    editor.loadConfig(symbolProfiles.profiles[next]);
+    editor.setMakeDefault(next === symbolProfiles.defaultSlot);
+  };
+
+  const saveProfile = () => {
+    void engine.saveTriggerProfile(v.detail.symbol, slot, editor.config, editor.makeDefault);
+    engine.toast(
+      `Saved ${PROFILE_LABELS[slot]} profile for ${short(v.detail.symbol)}${editor.makeDefault ? ' (default)' : ''}`,
+      'up',
+    );
+  };
+
   const blocked = engine.controlsBlockedReason(botId);
-  const base = v.detail.symbol.replace(/_PERP$/, '');
-  // Older versions saved fractions (0.01 meant 1%): use the current defaults instead.
-  const pctChips = settings.quickPause.presetChips.some((c) => c < 0.5)
-    ? DEFAULT_QUICK_PAUSE.presetChips
-    : settings.quickPause.presetChips;
-  // Price chips: the same moves as the % chips, in the coin's price, rounded to tidy numbers.
-  const priceChips = [
-    ...new Set(pctChips.map((pct) => nicePrice((ref * pct) / 100, v.pricePrecision))),
-  ].filter((c) => c > 0);
-  const chips = kind === 'pct' ? pctChips : priceChips;
+  const { error } = editor.result;
+
   return (
-    <BottomSheet open onClose={close} title={`Quick pause ${short(v.detail.symbol)}`} testId="quick-sheet">
+    <BottomSheet
+      open
+      onClose={close}
+      title={`Custom pause · ${short(v.detail.symbol)}`}
+      testId="quick-sheet"
+    >
       <div className="space-y-4">
-        <p className="text-[13px] text-muted">
-          {kind === 'grids'
-            ? 'Pauses now and resumes automatically once price has passed this many grid lines from the price Pionex confirms at pause.'
-            : 'Pauses now and resumes automatically when price moves this far from the price Pionex confirms at pause.'}
-        </p>
-        <Segmented
-          value={kind}
-          options={[
-            { value: 'pct', label: 'Percent' },
-            { value: 'abs', label: `Price (${v.detail.quote})` },
-            { value: 'grids', label: 'Grids' },
-          ]}
-          onChange={(k) => {
-            setKind(k);
-            setValue(k === 'pct' ? '1.5' : k === 'grids' ? '2' : String(priceChips[1] ?? ''));
-          }}
-          label="Offset type"
-        />
-        {kind === 'grids' ? (
-          <div className="space-y-2" data-testid="grid-pause">
-            <div className="grid grid-cols-4 gap-1.5">
-              {GRID_PAUSE_PRESETS.map((c) => (
+        <div>
+          <Label>Saved trigger profiles</Label>
+          <p className="mt-0.5 text-[12px] text-muted">
+            4 profiles for {short(v.detail.symbol)} — combine multiple triggers inside any profile. Long-press{' '}
+            <b>Custom</b> to pause with your ★ default.
+          </p>
+          <div className="mt-2 grid grid-cols-4 gap-1.5" role="tablist" data-testid="profile-tabs">
+            {PROFILE_SLOTS.map((k) => {
+              const active = slot === k;
+              const isDef = symbolProfiles.defaultSlot === k;
+              const multi = symbolProfiles.profiles[k].kinds.filter((x) => x !== 'manual').length > 1;
+              return (
                 <button
-                  key={c}
-                  onClick={() => setValue(String(c))}
-                  aria-pressed={grids === c}
-                  className={`min-h-[40px] rounded-full border text-[13px] ${grids === c ? 'border-accent text-accent' : 'border-border-strong'}`}
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`profile-tab-${k}`}
+                  onClick={() => selectSlot(k)}
+                  className={`flex min-h-[42px] flex-col items-center justify-center rounded-xl border px-1.5 py-1 text-[12px] font-medium ${active ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong bg-surface-2 text-muted'}`}
                 >
-                  {c === 1 ? 'Instant' : `${c} grids`}
+                  <span>
+                    {PROFILE_LABELS[k]}
+                    {isDef ? ' ★' : ''}
+                  </span>
+                  {multi && <span className="text-[10px] font-normal opacity-80">multi</span>}
                 </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => stepGrids(-1)}
-                disabled={grids <= 1}
-                aria-label="Fewer grids"
-                data-testid="grids-down"
-                className="h-12 w-16 rounded-xl border border-border-strong bg-surface-2 text-[18px] disabled:opacity-40"
-              >
-                ▼
-              </button>
-              <div className="flex h-12 flex-1 items-baseline justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-2 pt-2.5">
-                <span className="num text-[20px] leading-none" data-testid="grids-value">
-                  {grids}
-                </span>
-                <span className="text-[13px] text-muted">{grids === 1 ? 'grid' : 'grids'} to pass</span>
-              </div>
-              <button
-                onClick={() => stepGrids(1)}
-                disabled={grids >= MAX_GRID_PAUSE}
-                aria-label="More grids"
-                data-testid="grids-up"
-                className="h-12 w-16 rounded-xl border border-border-strong bg-surface-2 text-[18px] disabled:opacity-40"
-              >
-                ▲
-              </button>
-            </div>
+              );
+            })}
           </div>
-        ) : (
-          <div className="flex items-center gap-2">
-            <input
-              inputMode="decimal"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              className="num h-12 w-28 rounded-xl border border-border-strong bg-surface-2 px-3 text-[17px]"
-              aria-label="Offset"
-            />
-            <span className="text-muted">{kind === 'pct' ? '%' : v.detail.quote}</span>
-            <div className="flex flex-1 flex-wrap justify-end gap-1.5">
-              {chips.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setValue(String(c))}
-                  className="min-h-[36px] rounded-full border border-border-strong px-2.5 text-[12px]"
-                >
-                  {c}
-                  {kind === 'pct' ? '%' : ''}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        <Segmented
-          value={dir}
-          options={[
-            { value: 'up', label: 'Up ▲' },
-            { value: 'down', label: 'Down ▼' },
-            { value: 'either', label: 'Either ↕' },
-          ]}
-          onChange={setDir}
-          label="Direction"
-        />
-        <div className="rounded-2xl bg-surface-2 p-3 text-[13px]">
-          {error ? (
-            <span className="text-down">{error}</span>
-          ) : gridLines ? (
-            <span data-testid="grid-pause-preview">
-              Resumes once price is just past the{' '}
-              {grids === 1 ? 'next grid line' : `${ordinal(grids)} grid line`}{' '}
-              {[
-                gridLines.up !== null ? `up (${fmtPrice(gridLines.up, v.pricePrecision)})` : null,
-                gridLines.down !== null ? `down (${fmtPrice(gridLines.down, v.pricePrecision)})` : null,
-              ]
-                .filter(Boolean)
-                .join(' or ')}
-              , so it triggers at <span className="num">{preview.replace(/^.*→ resumes at /, '')}</span>. It
-              fires as soon as price gets there, with no anti-wick wait; the small step past the line allows
-              for slippage. Counted from <span className="num">{fmtPrice(ref, v.pricePrecision)}</span> now;
-              final levels use the confirmed pause price.
-            </span>
-          ) : (
-            <span>
-              Resumes at <span className="num">{preview}</span> (from{' '}
-              <span className="num">{fmtPrice(ref, v.pricePrecision)}</span> now; final levels use the
-              confirmed pause price).
-            </span>
-          )}
-          {warn.map((w) => (
-            <div key={w} className="mt-1 text-warn">
-              {w}
-            </div>
-          ))}
         </div>
-        <Toggle
-          checked={remember}
-          onChange={setRemember}
-          label={`Make this the default for ${short(v.detail.symbol)}`}
-        />
+
+        {editor.ui}
+
         {blocked && <p className="text-[13px] text-warn">{blocked}</p>}
-        <HoldButton
-          label="Hold to quick pause"
-          tone="accent"
-          icon={<BoltIcon />}
-          disabled={!!blocked || !!error || !!v.pending}
-          testId="confirm-quick"
-          className="w-full"
-          onHold={() =>
-            engine.guarded('Quick pause', () => {
-              close();
-              if (remember)
-                void engine.updateSettings({
-                  quickPause: {
-                    ...settings.quickPause,
-                    perSymbol: { ...settings.quickPause.perSymbol, [base]: { offset, direction: dir } },
-                  },
-                });
-              void engine.quickPause(botId, { offset, direction: dir });
-            })
-          }
-        />
+
+        <div className="grid grid-cols-[auto_1fr] gap-2">
+          <Button
+            tone="ghost"
+            disabled={!!error}
+            onClick={saveProfile}
+            data-testid="save-profile"
+          >
+            Save profile
+          </Button>
+          <HoldButton
+            label="Hold to pause"
+            tone="accent"
+            icon={<BoltIcon />}
+            disabled={!!blocked || !!error || !!v.pending}
+            testId="confirm-quick"
+            className="w-full"
+            onHold={() =>
+              engine.guarded('Custom pause', () => {
+                close();
+                void engine.saveTriggerProfile(v.detail.symbol, slot, editor.config, editor.makeDefault);
+                void engine.customPause(botId, editor.config);
+              })
+            }
+          />
+        </div>
       </div>
     </BottomSheet>
   );
@@ -357,6 +360,14 @@ function TriggerSheet({ botId }: { botId: string }) {
   const { draft, error, timerMs } = editor.result;
   const save = async () => {
     setBusy(true);
+    if (editor.makeDefault && !editor.config.kinds.includes('manual')) {
+      await engine.saveTriggerProfile(
+        v.detail.symbol,
+        inferProfileSlot(editor.config),
+        editor.config,
+        true,
+      );
+    }
     if (!draft) await engine.clearPlan(botId, true);
     else {
       const base = v.plan?.plan;
@@ -806,7 +817,7 @@ export function SheetHost() {
     case 'pause':
       return <PauseSheet key={sheet.botId} botId={sheet.botId} line={sheet.line} />;
     case 'quick_pause':
-      return <QuickPauseSheet key={sheet.botId} botId={sheet.botId} />;
+      return <CustomPauseSheet key={sheet.botId} botId={sheet.botId} />;
     case 'trigger':
       return <TriggerSheet key={sheet.botId} botId={sheet.botId} />;
     case 'resume':

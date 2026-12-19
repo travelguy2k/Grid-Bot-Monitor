@@ -1,5 +1,6 @@
 import { describeCondition, summarizePlan } from '@gridwatch/core';
 import { engine, short, type BotView } from '../engine/engine';
+import { summarizeTriggerProfile } from '../engine/triggerProfiles';
 import { useStore } from '../engine/store';
 import { GridGauge, type GaugeTrigger } from '../ui/GridGauge';
 import { IndicatorBackdrop } from '../ui/IndicatorBackdrop';
@@ -84,8 +85,18 @@ export function BotCard({ id }: { id: string }) {
       (settings.gaugeDefault === 'shown' ||
         (settings.gaugeDefault === 'running_futures' && isFutures && d.status === 'running')));
   const showStoch = settings.perCardStoch[id] ?? settings.showStoch;
-  const quick = engine.quickDefaults(id);
-  const quickLabel = `${quick.direction === 'either' ? '±' : quick.direction === 'up' ? '+' : '−'}${quick.offset.kind === 'pct' ? `${quick.offset.value}%` : quick.offset.kind === 'grids' ? (quick.offset.value === 1 ? 'next line' : `${quick.offset.value} grids`) : quick.offset.value}`;
+  const defProfile = engine.defaultTriggerProfile(id);
+  const customLabel = summarizeTriggerProfile(defProfile.config);
+  const lineDef = engine.linePauseDefault(id);
+  const lineBtnLabel = lineDef.grids === 1 ? 'Next line' : `${lineDef.grids} grids`;
+  const lineBtnSub =
+    lineDef.grids === 1 && lineDef.side === 'either'
+      ? 'hold'
+      : lineDef.side === 'buy'
+        ? '↓ down'
+        : lineDef.side === 'sell'
+          ? '↑ up'
+          : '↕ either';
   const prec = v.pricePrecision;
   const paused = d.status === 'paused';
   // Data age: Pionex status is polled every few seconds; after 2 minutes without news, say so and grey out.
@@ -126,18 +137,18 @@ export function BotCard({ id }: { id: string }) {
     right = (
       <HoldButton
         compact
-        label="Quick"
-        sublabel={quickLabel}
+        label="Custom"
+        sublabel={customLabel}
         tone="accent"
         className="!w-auto min-w-0 flex-1"
         icon={<BoltIcon />}
         disabled={!!v.pending}
         testId={`quick-${short(d.symbol)}`}
         onTap={() => engine.open({ kind: 'quick_pause', botId: id })}
-        onHold={() => engine.guarded('Quick pause', () => void engine.quickPause(id))}
+        onHold={() => engine.guarded('Custom pause', () => void engine.customPause(id))}
       />
     );
-    // The gap between the two: pause at the next grid line, either side, in one hold.
+    // The gap between the two: pause after X grids crossed (default 1 = next grid line).
     middle = v.armedPause ? (
       <button
         type="button"
@@ -159,17 +170,22 @@ export function BotCard({ id }: { id: string }) {
     ) : (
       <HoldButton
         compact
-        label="Next line"
-        sublabel="hold"
+        label={lineBtnLabel}
+        sublabel={lineBtnSub}
         tone="warn"
         icon={<LinePauseIcon />}
         className="!w-auto min-w-0 flex-1"
-        disabled={!!v.pending || !engine.pauseLinesFor(id)}
+        disabled={!!v.pending || !engine.pauseLinesFor(id, lineDef.grids)}
         testId={`next-line-${short(d.symbol)}`}
         onTap={() => engine.open({ kind: 'pause', botId: id, line: true })}
         onHold={() =>
           engine.guarded('Pause a bot', () =>
-            engine.armLinePause(id, 'either', { keepTakeProfit: true, keepStopLoss: true }),
+            engine.armLinePause(
+              id,
+              lineDef.side,
+              { keepTakeProfit: true, keepStopLoss: true },
+              lineDef.grids,
+            ),
           )
         }
       />

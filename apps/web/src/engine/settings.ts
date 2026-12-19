@@ -9,6 +9,7 @@ import {
   type StochCondition,
   type StochRsiSettings,
 } from '@gridwatch/core';
+import type { LinePauseDefault, SymbolTriggerProfiles } from './triggerProfiles';
 
 export type GaugeDefault = 'shown' | 'hidden' | 'running_futures';
 
@@ -60,6 +61,10 @@ export interface Settings {
   stochPerSymbol: Record<string, Partial<StochRsiSettings>>;
   stochMode: 'live' | 'closed';
   quickPause: QuickPauseDefaults;
+  /** Per-symbol 4 saved trigger profiles (Price, Grids, %, Stoch RSI) + default slot. */
+  triggerProfiles: Record<string, SymbolTriggerProfiles>;
+  /** Per-symbol default grid count and side for the Next line (grid-line) pause button. */
+  linePause: Record<string, LinePauseDefault>;
   antiWick: AntiWick;
   askFirst: boolean;
   stochResume: StochResumeDefaults;
@@ -109,6 +114,8 @@ export const DEFAULT_SETTINGS: Settings = {
       BTC_USDT: { offset: { kind: 'pct', value: 1.2 }, direction: 'down' },
     },
   },
+  triggerProfiles: {},
+  linePause: {},
   antiWick: { mode: 'none' },
   askFirst: false,
   stochResume: {
