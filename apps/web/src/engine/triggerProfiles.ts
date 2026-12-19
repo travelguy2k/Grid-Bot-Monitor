@@ -17,6 +17,15 @@ import type { Settings } from './settings';
 
 export type ResumeKind = 'manual' | 'price' | 'grids' | 'pct' | 'stoch' | 'timer';
 export type TriggerProfileSlot = 'price' | 'grids' | 'pct' | 'stoch';
+export type StochCondMode = 'smart' | 'cross_out' | 'early_turn' | 'k_level_band';
+
+export interface StochUiState {
+  mode: StochCondMode;
+  lowOn: boolean;
+  highOn: boolean;
+  low: number;
+  high: number;
+}
 
 export const PROFILE_SLOTS: readonly TriggerProfileSlot[] = ['price', 'grids', 'pct', 'stoch'];
 export const PROFILE_LABELS: Record<TriggerProfileSlot, string> = {
@@ -39,11 +48,142 @@ export interface SavedTriggerConfig {
   stochRequired?: 1 | 2 | 3;
   stochCondId?: string;
   stochLevel?: number;
+  stochLowOn?: boolean;
+  stochHighOn?: boolean;
+  stochLow?: number;
+  stochHigh?: number;
   stochEvaluate?: 'candle_close' | 'live';
   combineAnd?: boolean;
   timerMs?: number;
   timerMode?: 'whichever_first' | 'only_after';
   askFirst?: boolean;
+}
+
+export function defaultStochUiState(mode: StochCondMode): StochUiState {
+  if (mode === 'k_level_band') {
+    return { mode, lowOn: true, highOn: true, low: 5, high: 95 };
+  }
+  return { mode, lowOn: true, highOn: true, low: 20, high: 80 };
+}
+
+export function stochUiStateFromCondition(c: StochCondition | 'smart' | undefined): StochUiState {
+  if (!c || c === 'smart') return defaultStochUiState('smart');
+  switch (c.kind) {
+    case 'k_cross_out_of_extreme':
+      return { mode: 'cross_out', lowOn: true, highOn: true, low: c.low ?? 20, high: c.high ?? 80 };
+    case 'k_cross_up_out_of_os':
+      return { mode: 'cross_out', lowOn: true, highOn: false, low: c.level ?? 20, high: 80 };
+    case 'k_cross_down_out_of_ob':
+      return { mode: 'cross_out', lowOn: false, highOn: true, low: 20, high: c.level ?? 80 };
+    case 'kd_cross_in_extreme':
+      return { mode: 'early_turn', lowOn: true, highOn: true, low: c.low ?? 20, high: c.high ?? 80 };
+    case 'kd_bull_cross_in_os':
+      return { mode: 'early_turn', lowOn: true, highOn: false, low: c.level ?? 20, high: 80 };
+    case 'kd_bear_cross_in_ob':
+      return { mode: 'early_turn', lowOn: false, highOn: true, low: 20, high: c.level ?? 80 };
+    case 'k_extreme':
+      return {
+        mode: 'k_level_band',
+        lowOn: c.low !== null,
+        highOn: c.high !== null,
+        low: c.low ?? 5,
+        high: c.high ?? 95,
+      };
+    case 'k_level':
+      return c.op === '<='
+        ? { mode: 'k_level_band', lowOn: true, highOn: false, low: c.level, high: 95 }
+        : { mode: 'k_level_band', lowOn: false, highOn: true, low: 5, high: c.level };
+  }
+}
+
+export function normalizeStochUiState(cfg?: Partial<SavedTriggerConfig> | null): StochUiState {
+  const id = cfg?.stochCondId ?? 'smart';
+  switch (id) {
+    case 'smart':
+      return defaultStochUiState('smart');
+    case 'cross_out':
+      return {
+        mode: 'cross_out',
+        lowOn: cfg?.stochLowOn ?? true,
+        highOn: cfg?.stochHighOn ?? true,
+        low: cfg?.stochLow ?? 20,
+        high: cfg?.stochHigh ?? 80,
+      };
+    case 'early_turn':
+      return {
+        mode: 'early_turn',
+        lowOn: cfg?.stochLowOn ?? true,
+        highOn: cfg?.stochHighOn ?? true,
+        low: cfg?.stochLow ?? 20,
+        high: cfg?.stochHigh ?? 80,
+      };
+    case 'k_level_band':
+      return {
+        mode: 'k_level_band',
+        lowOn: cfg?.stochLowOn ?? true,
+        highOn: cfg?.stochHighOn ?? true,
+        low: cfg?.stochLow ?? 5,
+        high: cfg?.stochHigh ?? 95,
+      };
+    // Legacy single-sided and raw condition IDs from v0.1.19 and earlier:
+    case 'k_cross_up_out_of_os':
+      return { mode: 'cross_out', lowOn: true, highOn: false, low: cfg?.stochLevel ?? 20, high: 80 };
+    case 'k_cross_down_out_of_ob':
+      return { mode: 'cross_out', lowOn: false, highOn: true, low: 20, high: cfg?.stochLevel ?? 80 };
+    case 'k_cross_out_of_extreme':
+      return {
+        mode: 'cross_out',
+        lowOn: true,
+        highOn: true,
+        low: cfg?.stochLow ?? 20,
+        high: cfg?.stochHigh ?? 80,
+      };
+    case 'kd_bull_cross_in_os':
+      return { mode: 'early_turn', lowOn: true, highOn: false, low: cfg?.stochLevel ?? 20, high: 80 };
+    case 'kd_bear_cross_in_ob':
+      return { mode: 'early_turn', lowOn: false, highOn: true, low: 20, high: cfg?.stochLevel ?? 80 };
+    case 'kd_cross_in_extreme':
+      return {
+        mode: 'early_turn',
+        lowOn: true,
+        highOn: true,
+        low: cfg?.stochLow ?? 20,
+        high: cfg?.stochHigh ?? 80,
+      };
+    case 'k_ge':
+      return { mode: 'k_level_band', lowOn: false, highOn: true, low: 5, high: cfg?.stochLevel ?? 50 };
+    case 'k_le':
+      return { mode: 'k_level_band', lowOn: true, highOn: false, low: cfg?.stochLevel ?? 50, high: 95 };
+    case 'k_extreme':
+      return {
+        mode: 'k_level_band',
+        lowOn: cfg?.stochLowOn ?? true,
+        highOn: cfg?.stochHighOn ?? true,
+        low: cfg?.stochLow ?? 5,
+        high: cfg?.stochHigh ?? 95,
+      };
+    default:
+      return defaultStochUiState('smart');
+  }
+}
+
+export function conditionFromStochUi(st: StochUiState, move5m: number): StochCondition | null {
+  if (st.mode === 'smart') return smartDefaultCondition(move5m);
+  if (!st.lowOn && !st.highOn) return null;
+  if (st.mode === 'cross_out') {
+    if (st.lowOn && st.highOn) return { kind: 'k_cross_out_of_extreme', low: st.low, high: st.high };
+    return st.lowOn
+      ? { kind: 'k_cross_up_out_of_os', level: st.low }
+      : { kind: 'k_cross_down_out_of_ob', level: st.high };
+  }
+  if (st.mode === 'early_turn') {
+    if (st.lowOn && st.highOn) return { kind: 'kd_cross_in_extreme', low: st.low, high: st.high };
+    return st.lowOn
+      ? { kind: 'kd_bull_cross_in_os', level: st.low }
+      : { kind: 'kd_bear_cross_in_ob', level: st.high };
+  }
+  if (st.lowOn && st.highOn) return { kind: 'k_extreme', low: st.low, high: st.high };
+  return st.lowOn ? { kind: 'k_level', op: '<=', level: st.low } : { kind: 'k_level', op: '>=', level: st.high };
 }
 
 export interface SymbolTriggerProfiles {
@@ -72,17 +212,15 @@ export function getSymbolProfiles(symbol: string, settings: Settings): SymbolTri
   const gridsVal = legacy.offset.kind === 'grids' ? legacy.offset.value : 2;
   const gridsDir: Direction = legacy.offset.kind === 'grids' ? legacy.direction : 'either';
 
+  const baseStochUi = stochUiStateFromCondition(settings.stochResume.condition);
   const baseStoch: Partial<SavedTriggerConfig> = {
     stochTimeframes: [...settings.stochResume.timeframes],
     stochRequired: settings.stochResume.required,
-    stochCondId:
-      settings.stochResume.condition === 'smart'
-        ? 'smart'
-        : settings.stochResume.condition.kind === 'k_level'
-          ? settings.stochResume.condition.op === '>='
-            ? 'k_ge'
-            : 'k_le'
-          : settings.stochResume.condition.kind,
+    stochCondId: baseStochUi.mode,
+    stochLowOn: baseStochUi.lowOn,
+    stochHighOn: baseStochUi.highOn,
+    stochLow: baseStochUi.low,
+    stochHigh: baseStochUi.high,
     stochEvaluate: settings.stochResume.evaluate,
     combineAnd: settings.stochResume.combine === 'stoch_and_price',
     askFirst: settings.askFirst,
@@ -200,21 +338,6 @@ function parsePositive(s?: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : NaN;
 }
 
-function conditionFromId(id: string, level: number | undefined, move5m: number): StochCondition {
-  if (id === 'smart') return smartDefaultCondition(move5m);
-  if (id === 'k_ge') return { kind: 'k_level', op: '>=', level: level ?? 50 };
-  if (id === 'k_le') return { kind: 'k_level', op: '<=', level: level ?? 50 };
-  if (
-    id === 'k_cross_up_out_of_os' ||
-    id === 'k_cross_down_out_of_ob' ||
-    id === 'kd_bull_cross_in_os' ||
-    id === 'kd_bear_cross_in_ob'
-  ) {
-    return level !== undefined ? { kind: id, level } : { kind: id };
-  }
-  return smartDefaultCondition(move5m);
-}
-
 export type ResolvedPlanDraft = Omit<ResumePlan, 'id' | 'botId' | 'symbol' | 'createdAt' | 'reference'>;
 
 export interface ResolvedTriggerResult {
@@ -323,14 +446,20 @@ export function resolveSavedTrigger(
   if (ks.has('stoch')) {
     const tfs = cfg.stochTimeframes ?? settings.stochResume.timeframes;
     if (!tfs.length) error = error ?? 'Pick at least one timeframe.';
-    const condId = cfg.stochCondId ?? 'smart';
+    const stochUi = normalizeStochUiState(cfg);
+    const condition = conditionFromStochUi(stochUi, move5m);
+    if (!condition) {
+      error = error ?? 'Check at least one side (low or high) for Stoch RSI.';
+    } else if (stochUi.mode === 'k_level_band' && stochUi.lowOn && stochUi.highOn && stochUi.low >= stochUi.high) {
+      error = error ?? 'When both sides are checked, the low level must be below the high level.';
+    }
     draft.stoch = {
       timeframes: tfs,
       required: Math.min(cfg.stochRequired ?? settings.stochResume.required, Math.max(1, tfs.length)) as
         | 1
         | 2
         | 3,
-      condition: conditionFromId(condId, cfg.stochLevel, move5m),
+      condition: condition ?? smartDefaultCondition(move5m),
       evaluate: cfg.stochEvaluate ?? settings.stochResume.evaluate,
     };
   }

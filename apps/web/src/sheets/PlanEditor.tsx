@@ -7,17 +7,20 @@ import {
   distancePct,
   levelFromPct,
   priceExecutorFor,
-  smartDefaultCondition,
   type AntiWick,
   type Direction,
   type ResumePlan,
-  type StochCondition,
 } from '@gridwatch/core';
 import { engine, short, type BotView, type StochTf } from '../engine/engine';
 import {
+  defaultStochUiState,
+  normalizeStochUiState,
   resolveSavedTrigger,
+  stochUiStateFromCondition,
   type ResumeKind,
   type SavedTriggerConfig,
+  type StochCondMode,
+  type StochUiState,
 } from '../engine/triggerProfiles';
 import { pionexTriggerText } from '../ui/botStats';
 import { fmtPrice, fmtSigned } from '../ui/format';
@@ -36,71 +39,126 @@ const RESUME_LABELS: Record<ResumeKind, string> = {
   timer: 'Timer',
 };
 
-const CONDITIONS: { id: string; c: StochCondition | 'smart' }[] = [
-  { id: 'smart', c: 'smart' },
-  { id: 'k_cross_up_out_of_os', c: { kind: 'k_cross_up_out_of_os' } },
-  { id: 'k_cross_down_out_of_ob', c: { kind: 'k_cross_down_out_of_ob' } },
-  { id: 'kd_bull_cross_in_os', c: { kind: 'kd_bull_cross_in_os' } },
-  { id: 'kd_bear_cross_in_ob', c: { kind: 'kd_bear_cross_in_ob' } },
-  { id: 'k_ge', c: { kind: 'k_level', op: '>=', level: 50 } },
-  { id: 'k_le', c: { kind: 'k_level', op: '<=', level: 50 } },
-];
+const STOCH_MODES: readonly StochCondMode[] = ['smart', 'cross_out', 'early_turn', 'k_level_band'];
 
-/** Plain-language name for each condition in the picker; `lv` is the level it will use. */
-function conditionLabel(id: string, lv: number): string {
-  switch (id) {
-    case 'k_cross_up_out_of_os':
-      return `Rising out of oversold (%K climbs back above ${lv})`;
-    case 'k_cross_down_out_of_ob':
-      return `Falling out of overbought (%K drops back below ${lv})`;
-    case 'kd_bull_cross_in_os':
-      return `Early turn up (%K crosses above %D while below ${lv})`;
-    case 'kd_bear_cross_in_ob':
-      return `Early turn down (%K crosses below %D while above ${lv})`;
-    case 'k_ge':
-      return `%K at or above ${lv}`;
-    case 'k_le':
-      return `%K at or below ${lv}`;
-    default:
-      return id;
+interface StochPreset {
+  label: string;
+  lowOn: boolean;
+  highOn: boolean;
+  low: number;
+  high: number;
+}
+
+interface StochModeSpec {
+  lowLabel: string;
+  highLabel: string;
+  lowMin: number;
+  lowMax: number;
+  highMin: number;
+  highMax: number;
+  presets: StochPreset[];
+}
+
+function stochModeSpec(mode: StochCondMode): StochModeSpec | null {
+  if (mode === 'cross_out') {
+    return {
+      lowLabel: 'Rising out of OS',
+      highLabel: 'Falling out of OB',
+      lowMin: 5,
+      lowMax: 50,
+      highMin: 50,
+      highMax: 95,
+      presets: [
+        { label: '20 / 80', lowOn: true, highOn: true, low: 20, high: 80 },
+        { label: '10 / 90', lowOn: true, highOn: true, low: 10, high: 90 },
+        { label: '5 / 95', lowOn: true, highOn: true, low: 5, high: 95 },
+      ],
+    };
+  }
+  if (mode === 'early_turn') {
+    return {
+      lowLabel: 'Early turn up',
+      highLabel: 'Early turn down',
+      lowMin: 5,
+      lowMax: 50,
+      highMin: 50,
+      highMax: 95,
+      presets: [
+        { label: '20 / 80', lowOn: true, highOn: true, low: 20, high: 80 },
+        { label: '10 / 90', lowOn: true, highOn: true, low: 10, high: 90 },
+        { label: '5 / 95', lowOn: true, highOn: true, low: 5, high: 95 },
+      ],
+    };
+  }
+  if (mode === 'k_level_band') {
+    return {
+      lowLabel: '%K at or below',
+      highLabel: '%K at or above',
+      lowMin: 5,
+      lowMax: 95,
+      highMin: 5,
+      highMax: 95,
+      presets: [
+        { label: '5 / 95', lowOn: true, highOn: true, low: 5, high: 95 },
+        { label: '10 / 90', lowOn: true, highOn: true, low: 10, high: 90 },
+        { label: '20 / 80', lowOn: true, highOn: true, low: 20, high: 80 },
+        { label: '≤ 50', lowOn: true, highOn: false, low: 50, high: 95 },
+        { label: '≥ 50', lowOn: false, highOn: true, low: 5, high: 50 },
+      ],
+    };
+  }
+  return null;
+}
+
+/** Plain-language name for each condition mode in the picker. */
+function modeOptionLabel(mode: StochCondMode, move5m: number | null): string {
+  switch (mode) {
+    case 'smart':
+      return (move5m ?? 0) >= 0 ? 'Smart: Falling out of OB (80)' : 'Smart: Rising out of OS (20)';
+    case 'cross_out':
+      return 'Turn out of zone (OS / OB)';
+    case 'early_turn':
+      return 'Early turn (%K/%D cross)';
+    case 'k_level_band':
+      return '%K level / extremes';
   }
 }
 
 /** What each condition means and when to use it, shown under the picker. */
-function conditionHelp(id: string, lv: number, move5m: number | null): string {
-  switch (id) {
+function conditionHelp(st: StochUiState, move5m: number | null): string {
+  switch (st.mode) {
     case 'smart': {
       const up = (move5m ?? 0) >= 0;
       const pct = move5m === null ? '' : ` (${move5m >= 0 ? '+' : ''}${move5m.toFixed(2)}% in the last 5 minutes)`;
       return up
-        ? `Smart looks at the last 5 minutes and picks for you. Price rose${pct}, so it waits for the rise to tire: "Falling out of overbought", when %K drops back below 80. Good after a pump: the grid restarts once the buying fades.`
-        : `Smart looks at the last 5 minutes and picks for you. Price fell${pct}, so it waits for the drop to tire: "Rising out of oversold", when %K climbs back above 20. Good after a dump: the grid restarts once the selling fades.`;
+        ? `Smart looks at the last 5 minutes and picks for you. Price rose${pct}, so it waits for the rise to tire: "Falling out of overbought", when %K drops back below 80.`
+        : `Smart looks at the last 5 minutes and picks for you. Price fell${pct}, so it waits for the drop to tire: "Rising out of oversold", when %K climbs back above 20.`;
     }
-    case 'k_cross_up_out_of_os':
-      return `Waits until %K has been at or below ${lv} (oversold) and then climbs back above it. Means the selling has run out and price is starting to turn up. Use it after a sharp drop. Fires later but more reliably than "Early turn up".`;
-    case 'k_cross_down_out_of_ob':
-      return `Waits until %K has been at or above ${lv} (overbought) and then drops back below it. Means the buying has run out and price is starting to turn down. Use it after a sharp rise. Fires later but more reliably than "Early turn down".`;
-    case 'kd_bull_cross_in_os':
-      return `Fires when the fast line (%K) crosses above the slow line (%D) while both are still below ${lv}. Catches a turn up sooner than "Rising out of oversold", but more of these turns fail and price keeps falling.`;
-    case 'kd_bear_cross_in_ob':
-      return `Fires when the fast line (%K) crosses below the slow line (%D) while both are still above ${lv}. Catches a turn down sooner than "Falling out of overbought", but more of these turns fail and price keeps rising.`;
-    case 'k_ge':
-      return `Fires as soon as %K is at or above ${lv}, whichever way it got there. Simple, but it doesn't wait for a turn.`;
-    case 'k_le':
-      return `Fires as soon as %K is at or below ${lv}, whichever way it got there. Simple, but it doesn't wait for a turn.`;
-    default:
-      return '';
+    case 'cross_out':
+      if (st.lowOn && st.highOn)
+        return `Waits until %K leaves either extreme: climbs back above ${st.low} (oversold) or drops back below ${st.high} (overbought).`;
+      if (st.lowOn)
+        return `Waits until %K has been at or below ${st.low} (oversold) and climbs back above it. Fires later but more reliably than "Early turn up".`;
+      if (st.highOn)
+        return `Waits until %K has been at or above ${st.high} (overbought) and drops back below it. Fires later but more reliably than "Early turn down".`;
+      return 'Check one or both sides below.';
+    case 'early_turn':
+      if (st.lowOn && st.highOn)
+        return `Fires on an early %K/%D cross on either side: bullish turn up below ${st.low}, or bearish turn down above ${st.high}.`;
+      if (st.lowOn)
+        return `Fires when %K crosses above %D while still below ${st.low}. Catches turns up sooner than "Rising out of OS".`;
+      if (st.highOn)
+        return `Fires when %K crosses below %D while still above ${st.high}. Catches turns down sooner than "Falling out of OB".`;
+      return 'Check one or both sides below.';
+    case 'k_level_band':
+      if (st.lowOn && st.highOn)
+        return `Fires as soon as %K reaches either extreme: at or below ${st.low}, or at or above ${st.high}.`;
+      if (st.lowOn)
+        return `Fires as soon as %K is at or below ${st.low}, whichever way it got there.`;
+      if (st.highOn)
+        return `Fires as soon as %K is at or above ${st.high}, whichever way it got there.`;
+      return 'Check one or both sides below.';
   }
-}
-
-/** Which level the condition uses, its default, and the range the stepper allows. */
-function levelSpec(id: string): { def: number; min: number; max: number; name: string } | null {
-  if (id === 'k_cross_down_out_of_ob' || id === 'kd_bear_cross_in_ob')
-    return { def: 80, min: 50, max: 95, name: 'Overbought line' };
-  if (id === 'k_cross_up_out_of_os' || id === 'kd_bull_cross_in_os')
-    return { def: 20, min: 5, max: 50, name: 'Oversold line' };
-  if (id === 'k_ge' || id === 'k_le') return { def: 50, min: 5, max: 95, name: 'Level' };
-  return null;
 }
 
 const snap5 = (n: number) => Math.round(n / 5) * 5;
@@ -147,8 +205,7 @@ function configFromPlan(initial: ResumePlan | null | undefined): SavedTriggerCon
   if (initial.stoch) kinds.push('stoch');
   if (initial.timer) kinds.push('timer');
   if (!kinds.length) kinds.push('manual');
-  const c = initial.stoch?.condition;
-  const condId = !c ? 'smart' : c.kind === 'k_level' ? (c.op === '>=' ? 'k_ge' : 'k_le') : c.kind;
+  const st = stochUiStateFromCondition(initial.stoch?.condition);
   return {
     kinds,
     upPrice: initial.price?.up != null ? String(initial.price.up) : '',
@@ -156,8 +213,11 @@ function configFromPlan(initial: ResumePlan | null | undefined): SavedTriggerCon
     antiWick: initial.price?.antiWick,
     stochTimeframes: initial.stoch?.timeframes as StochTf[] | undefined,
     stochRequired: initial.stoch?.required,
-    stochCondId: condId,
-    stochLevel: c?.level,
+    stochCondId: st.mode,
+    stochLowOn: st.lowOn,
+    stochHighOn: st.highOn,
+    stochLow: st.low,
+    stochHigh: st.high,
     stochEvaluate: initial.stoch?.evaluate,
     combineAnd: initial.combine === 'stoch_and_price',
     timerMs: initial.timer ? Math.max(60_000, initial.timer.at - Date.now()) : undefined,
@@ -195,10 +255,7 @@ export function usePlanEditor(
   const [required, setRequired] = useState<1 | 2 | 3>(
     seed?.stochRequired ?? settings.stochResume.required,
   );
-  const [condId, setCondId] = useState<string>(seed?.stochCondId ?? 'smart');
-  const [level, setLevel] = useState<number>(
-    seed?.stochLevel ?? levelSpec(seed?.stochCondId ?? 'smart')?.def ?? 50,
-  );
+  const [stochUi, setStochUi] = useState<StochUiState>(() => normalizeStochUiState(seed));
   const [evaluate, setEvaluate] = useState<'candle_close' | 'live'>(
     seed?.stochEvaluate ?? settings.stochResume.evaluate,
   );
@@ -222,9 +279,7 @@ export function usePlanEditor(
       setAntiWick(cfg.antiWick ?? (cfg.kinds.includes('grids') ? { mode: 'none' } : settings.antiWick));
       setTfs((cfg.stochTimeframes as StochTf[]) ?? settings.stochResume.timeframes);
       setRequired(cfg.stochRequired ?? settings.stochResume.required);
-      const cid = cfg.stochCondId ?? 'smart';
-      setCondId(cid);
-      setLevel(cfg.stochLevel ?? levelSpec(cid)?.def ?? 50);
+      setStochUi(normalizeStochUiState(cfg));
       setEvaluate(cfg.stochEvaluate ?? settings.stochResume.evaluate);
       setCombineAnd(cfg.combineAnd ?? false);
       setTimerMs(cfg.timerMs ?? 30 * 60_000);
@@ -269,8 +324,11 @@ export function usePlanEditor(
       antiWick,
       stochTimeframes: tfs,
       stochRequired: required,
-      stochCondId: condId,
-      stochLevel: levelSpec(condId) ? level : undefined,
+      stochCondId: stochUi.mode,
+      stochLowOn: stochUi.lowOn,
+      stochHighOn: stochUi.highOn,
+      stochLow: stochUi.low,
+      stochHigh: stochUi.high,
       stochEvaluate: evaluate,
       combineAnd,
       timerMs,
@@ -288,8 +346,7 @@ export function usePlanEditor(
       antiWick,
       tfs,
       required,
-      condId,
-      level,
+      stochUi,
       evaluate,
       combineAnd,
       timerMs,
@@ -709,62 +766,142 @@ export function usePlanEditor(
             buying may be running out), <b>OS</b> = oversold (low, selling may be running out).
           </TipHeading>
           <select
-            value={condId}
-            onChange={(e) => {
-              setCondId(e.target.value);
-              const spec = levelSpec(e.target.value);
-              if (spec) setLevel(spec.def);
-            }}
+            value={stochUi.mode}
+            onChange={(e) => setStochUi(defaultStochUiState(e.target.value as StochCondMode))}
             className="h-11 w-full rounded-xl border border-border-strong bg-surface px-3 text-[14px]"
             aria-label="Stoch RSI condition"
+            data-testid="stoch-condition-select"
           >
-            {CONDITIONS.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.c === 'smart'
-                  ? `Smart: ${conditionLabel(smartDefaultCondition(v.move5m ?? 0).kind, (v.move5m ?? 0) >= 0 ? 80 : 20)}`
-                  : conditionLabel(c.id, c.id === condId ? level : (levelSpec(c.id)?.def ?? 50))}
+            {STOCH_MODES.map((m) => (
+              <option key={m} value={m}>
+                {modeOptionLabel(m, v.move5m)}
               </option>
             ))}
           </select>
           <p className="text-[12px] leading-snug text-faint" data-testid="condition-help">
-            {conditionHelp(condId, level, v.move5m)}
+            {conditionHelp(stochUi, v.move5m)}
           </p>
-          {levelSpec(condId) &&
+          {stochModeSpec(stochUi.mode) &&
             (() => {
-              const spec = levelSpec(condId)!;
+              const spec = stochModeSpec(stochUi.mode)!;
               return (
-                <div className="flex items-center justify-between gap-2" data-testid="stoch-level">
-                  <TipHeading label={spec.name}>
-                    The %K value the condition uses, in steps of 5. Higher overbought lines (85, 90) wait for
-                    a stronger move before resuming; lower oversold lines (15, 10) do the same on the way
-                    down.
-                  </TipHeading>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label="Lower level by 5"
-                      disabled={level <= spec.min}
-                      onClick={() => setLevel((l) => Math.max(spec.min, snap5(l) - 5))}
-                      className="h-10 w-10 rounded-full border border-border-strong text-[18px] disabled:opacity-30"
-                    >
-                      −
-                    </button>
-                    <span
-                      className="num w-10 text-center text-[17px] font-semibold"
-                      data-testid="stoch-level-value"
-                    >
-                      {level}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="Raise level by 5"
-                      disabled={level >= spec.max}
-                      onClick={() => setLevel((l) => Math.min(spec.max, snap5(l) + 5))}
-                      className="h-10 w-10 rounded-full border border-border-strong text-[18px] disabled:opacity-30"
-                    >
-                      +
-                    </button>
+                <div className="space-y-2" data-testid="stoch-sides">
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Stoch RSI presets">
+                    {spec.presets.map((p) => {
+                      const active =
+                        stochUi.lowOn === p.lowOn &&
+                        stochUi.highOn === p.highOn &&
+                        (!p.lowOn || stochUi.low === p.low) &&
+                        (!p.highOn || stochUi.high === p.high);
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            setStochUi((prev) => ({
+                              ...prev,
+                              lowOn: p.lowOn,
+                              highOn: p.highOn,
+                              low: p.low,
+                              high: p.high,
+                            }))
+                          }
+                          className={`min-h-[34px] rounded-full border px-2.5 text-[12px] font-medium ${active ? 'border-accent bg-accent/15 text-accent' : 'border-border-strong text-muted'}`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
                   </div>
+                  {(
+                    [
+                      {
+                        key: 'low' as const,
+                        on: stochUi.lowOn,
+                        val: stochUi.low,
+                        min: spec.lowMin,
+                        max: spec.lowMax,
+                        label: spec.lowLabel,
+                        tone: 'text-up',
+                      },
+                      {
+                        key: 'high' as const,
+                        on: stochUi.highOn,
+                        val: stochUi.high,
+                        min: spec.highMin,
+                        max: spec.highMax,
+                        label: spec.highLabel,
+                        tone: 'text-down',
+                      },
+                    ] as const
+                  ).map((side) => (
+                    <div
+                      key={side.key}
+                      className={`flex items-center justify-between gap-2 rounded-xl border bg-surface px-2.5 py-1.5 ${side.on ? 'border-border-strong' : 'border-border-strong/50 opacity-60'}`}
+                    >
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={side.on}
+                        data-testid={`stoch-${side.key}-toggle`}
+                        onClick={() =>
+                          setStochUi((prev) =>
+                            side.key === 'low'
+                              ? { ...prev, lowOn: !prev.lowOn }
+                              : { ...prev, highOn: !prev.highOn },
+                          )
+                        }
+                        className="flex min-h-[36px] flex-1 items-center gap-2 text-left text-[13px] font-medium"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[12px] font-bold ${side.on ? 'border-accent bg-accent text-bg' : 'border-border-strong bg-surface-2'}`}
+                        >
+                          {side.on ? '✓' : ''}
+                        </span>
+                        <span className={side.on ? side.tone : 'text-muted'}>{side.label}</span>
+                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Lower ${side.label} by 5`}
+                          disabled={!side.on || side.val <= side.min}
+                          onClick={() =>
+                            setStochUi((prev) =>
+                              side.key === 'low'
+                                ? { ...prev, low: Math.max(side.min, snap5(prev.low) - 5) }
+                                : { ...prev, high: Math.max(side.min, snap5(prev.high) - 5) },
+                            )
+                          }
+                          className="h-9 w-9 rounded-full border border-border-strong text-[16px] disabled:opacity-30"
+                        >
+                          −
+                        </button>
+                        <span
+                          className="num w-8 text-center text-[15px] font-semibold"
+                          data-testid={`stoch-${side.key}-value`}
+                        >
+                          {side.val}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Raise ${side.label} by 5`}
+                          disabled={!side.on || side.val >= side.max}
+                          onClick={() =>
+                            setStochUi((prev) =>
+                              side.key === 'low'
+                                ? { ...prev, low: Math.min(side.max, snap5(prev.low) + 5) }
+                                : { ...prev, high: Math.min(side.max, snap5(prev.high) + 5) },
+                            )
+                          }
+                          className="h-9 w-9 rounded-full border border-border-strong text-[16px] disabled:opacity-30"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               );
             })()}

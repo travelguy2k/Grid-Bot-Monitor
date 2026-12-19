@@ -28,19 +28,37 @@ export function describeCondition(c: StochCondition): string {
       return `Stoch RSI ▲ out of OS${c.level !== undefined ? ` (${c.level})` : ''}`;
     case 'k_cross_down_out_of_ob':
       return `Stoch RSI ▼ out of OB${c.level !== undefined ? ` (${c.level})` : ''}`;
+    case 'k_cross_out_of_extreme':
+      return `Stoch RSI ▲/▼ out of ${c.low ?? 20}/${c.high ?? 80}`;
     case 'kd_bull_cross_in_os':
       return `Stoch RSI bullish cross in OS${c.level !== undefined ? ` (${c.level})` : ''}`;
     case 'kd_bear_cross_in_ob':
       return `Stoch RSI bearish cross in OB${c.level !== undefined ? ` (${c.level})` : ''}`;
+    case 'kd_cross_in_extreme':
+      return `Stoch RSI early turn (${c.low ?? 20}/${c.high ?? 80})`;
     case 'k_level':
       return `Stoch RSI %K ${c.op} ${c.level}`;
+    case 'k_extreme': {
+      const parts = [
+        c.low !== null ? `≤ ${c.low}` : null,
+        c.high !== null ? `≥ ${c.high}` : null,
+      ].filter(Boolean);
+      return `Stoch RSI %K ${parts.join(' or ')}`;
+    }
   }
+}
+
+function isLevelKind(c: StochCondition): boolean {
+  return c.kind === 'k_level' || c.kind === 'k_extreme';
 }
 
 /** Is a level-type condition true for one reading? (Transition conditions need two readings.) */
 function levelTrue(c: StochCondition, k: number): boolean {
-  if (c.kind !== 'k_level') return false;
-  return c.op === '>=' ? k >= c.level : k <= c.level;
+  if (c.kind === 'k_level') return c.op === '>=' ? k >= c.level : k <= c.level;
+  if (c.kind === 'k_extreme') {
+    return (c.low !== null && k <= c.low) || (c.high !== null && k >= c.high);
+  }
+  return false;
 }
 
 function transition(c: StochCondition, prev: StochObservation, cur: StochObservation, lv: Levels): boolean {
@@ -53,11 +71,24 @@ function transition(c: StochCondition, prev: StochObservation, cur: StochObserva
       const ob = c.level ?? lv.overbought;
       return prev.k >= ob && cur.k < ob;
     }
+    case 'k_cross_out_of_extreme': {
+      const os = c.low ?? lv.oversold;
+      const ob = c.high ?? lv.overbought;
+      return (prev.k <= os && cur.k > os) || (prev.k >= ob && cur.k < ob);
+    }
     case 'kd_bull_cross_in_os':
       return prev.k <= prev.d && cur.k > cur.d && Math.min(prev.k, cur.k) <= (c.level ?? lv.oversold);
     case 'kd_bear_cross_in_ob':
       return prev.k >= prev.d && cur.k < cur.d && Math.max(prev.k, cur.k) >= (c.level ?? lv.overbought);
+    case 'kd_cross_in_extreme': {
+      const os = c.low ?? lv.oversold;
+      const ob = c.high ?? lv.overbought;
+      const bull = prev.k <= prev.d && cur.k > cur.d && Math.min(prev.k, cur.k) <= os;
+      const bear = prev.k >= prev.d && cur.k < cur.d && Math.max(prev.k, cur.k) >= ob;
+      return bull || bear;
+    }
     case 'k_level':
+    case 'k_extreme':
       return false;
   }
 }
@@ -104,7 +135,8 @@ export class StochConditionTracker {
       prev && (this.cfg.evaluate === 'live' ? prev.openTime < o.openTime || prev.closed : true);
     let fired = false;
 
-    if (this.cfg.condition.kind === 'k_level') {
+    const levelMode = isLevelKind(this.cfg.condition);
+    if (levelMode) {
       const now = levelTrue(this.cfg.condition, o.k);
       if (!prev) {
         // First reading after arming: if already true, wait for a reset.
@@ -118,11 +150,11 @@ export class StochConditionTracker {
       fired = transition(this.cfg.condition, prev, o, this.levels);
     }
 
-    if (!prev || comparable || this.cfg.condition.kind === 'k_level') this.prev.set(o.timeframe, o);
+    if (!prev || comparable || levelMode) this.prev.set(o.timeframe, o);
     this.met.set(o.timeframe, fired);
 
     const anyBlocked = [...this.levelBlocked.values()].some(Boolean);
-    this.state = anyBlocked && this.cfg.condition.kind === 'k_level' ? 'waiting_for_setup' : 'armed';
+    this.state = anyBlocked && levelMode ? 'waiting_for_setup' : 'armed';
 
     const metTfs = this.cfg.timeframes.filter((tf) => this.met.get(tf));
     if (metTfs.length >= Math.min(this.cfg.required, this.cfg.timeframes.length)) {

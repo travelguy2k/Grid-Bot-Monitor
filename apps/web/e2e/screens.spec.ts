@@ -218,3 +218,34 @@ test('alerts: the red dot clears once the Alerts tab has been opened', async ({ 
   await page.getByTestId('tab-overview').click();
   await expect(dot).toHaveCount(0);
 });
+
+test('stoch rsi: combined extremes (5/95) and early turn up/down toggles', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  await page.getByTestId('pause-XRP').click();
+  const sheet = page.getByTestId('pause-sheet');
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('group', { name: 'Auto-resume options' }).getByRole('button', { name: 'Stoch RSI' }).click();
+  const select = sheet.getByTestId('stoch-condition-select');
+  await select.selectOption('k_level_band');
+  await expect(sheet.getByTestId('stoch-low-toggle')).toHaveAttribute('aria-checked', 'true');
+  await expect(sheet.getByTestId('stoch-high-toggle')).toHaveAttribute('aria-checked', 'true');
+  await expect(sheet.getByTestId('stoch-low-value')).toHaveText('5');
+  await expect(sheet.getByTestId('stoch-high-value')).toHaveText('95');
+  await expect(sheet.getByTestId('plan-summary')).toContainText('≤ 5 or ≥ 95');
+  // Uncheck the high side -> single-sided %K <= 5
+  await sheet.getByTestId('stoch-high-toggle').click();
+  await expect(sheet.getByTestId('stoch-high-toggle')).toHaveAttribute('aria-checked', 'false');
+  await expect(sheet.getByTestId('plan-summary')).toContainText('%K <= 5');
+  // Switch to Early turn (%K/%D cross) -> both up & down checked with 5 / 95 preset available
+  await select.selectOption('early_turn');
+  await expect(sheet.getByTestId('stoch-low-toggle')).toHaveAttribute('aria-checked', 'true');
+  await expect(sheet.getByTestId('stoch-high-toggle')).toHaveAttribute('aria-checked', 'true');
+  await sheet.getByRole('button', { name: '5 / 95' }).click();
+  await expect(sheet.getByTestId('stoch-low-value')).toHaveText('5');
+  await expect(sheet.getByTestId('stoch-high-value')).toHaveText('95');
+  await expect(sheet.getByTestId('plan-summary')).toContainText('early turn (5/95)');
+  // Uncheck the low side -> Early turn down only
+  await sheet.getByTestId('stoch-low-toggle').click();
+  await expect(sheet.getByTestId('plan-summary')).toContainText('bearish cross in OB (95)');
+});

@@ -334,6 +334,83 @@ describe('Stoch RSI resume conditions', () => {
     expect(smartDefaultCondition(2.3)).toEqual({ kind: 'k_cross_down_out_of_ob' });
     expect(smartDefaultCondition(-1.1)).toEqual({ kind: 'k_cross_up_out_of_os' });
   });
+
+  it('combined %K extremes (e.g. <= 5 or >= 95) fires on either extreme and honors arming reset', () => {
+    const low = new StochConditionTracker(
+      {
+        timeframes: ['5m'],
+        required: 1,
+        condition: { kind: 'k_extreme', low: 5, high: 95 },
+        evaluate: 'candle_close',
+      },
+      lv,
+    );
+    // Already at extreme on first reading -> waits for reset into middle before arming.
+    expect(low.observe(obs('5m', 3, 0))).toBe(false);
+    expect(low.armState).toBe('waiting_for_setup');
+    expect(low.observe(obs('5m', 50, 1))).toBe(false);
+    expect(low.armState).toBe('armed');
+    expect(low.observe(obs('5m', 96, 2))).toBe(true);
+
+    const lowHit = new StochConditionTracker(
+      {
+        timeframes: ['5m'],
+        required: 1,
+        condition: { kind: 'k_extreme', low: 5, high: 95 },
+        evaluate: 'candle_close',
+      },
+      lv,
+    );
+    expect(lowHit.observe(obs('5m', 40, 0))).toBe(false);
+    expect(lowHit.observe(obs('5m', 4, 1))).toBe(true);
+    expect(describeCondition({ kind: 'k_extreme', low: 5, high: 95 })).toBe('Stoch RSI %K ≤ 5 or ≥ 95');
+  });
+
+  it('combined early turn (%K/%D cross in either extreme)', () => {
+    const tUp = new StochConditionTracker(
+      {
+        timeframes: ['5m'],
+        required: 1,
+        condition: { kind: 'kd_cross_in_extreme', low: 15, high: 85 },
+        evaluate: 'candle_close',
+      },
+      lv,
+    );
+    tUp.observe(obs('5m', 10, 0, 12));
+    expect(tUp.observe(obs('5m', 14, 1, 12))).toBe(true);
+
+    const tDown = new StochConditionTracker(
+      {
+        timeframes: ['5m'],
+        required: 1,
+        condition: { kind: 'kd_cross_in_extreme', low: 15, high: 85 },
+        evaluate: 'candle_close',
+      },
+      lv,
+    );
+    tDown.observe(obs('5m', 90, 0, 88));
+    expect(tDown.observe(obs('5m', 86, 1, 88))).toBe(true);
+    expect(describeCondition({ kind: 'kd_cross_in_extreme', low: 15, high: 85 })).toBe(
+      'Stoch RSI early turn (15/85)',
+    );
+  });
+
+  it('combined turn out of either extreme', () => {
+    const t = new StochConditionTracker(
+      {
+        timeframes: ['15m'],
+        required: 1,
+        condition: { kind: 'k_cross_out_of_extreme', low: 10, high: 90 },
+        evaluate: 'candle_close',
+      },
+      lv,
+    );
+    t.observe(obs('15m', 92, 0));
+    expect(t.observe(obs('15m', 88, 1))).toBe(true);
+    expect(describeCondition({ kind: 'k_cross_out_of_extreme', low: 10, high: 90 })).toBe(
+      'Stoch RSI ▲/▼ out of 10/90',
+    );
+  });
 });
 
 describe('resume plan scheduler', () => {
