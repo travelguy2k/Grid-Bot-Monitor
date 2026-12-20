@@ -192,12 +192,24 @@ public final class WidgetSnapshot {
         return parse(prefs(ctx).getString("snapshot", null));
     }
 
-    /** From the app: keep the background job's day baseline if it already rebased today. */
+    /** From the app: keep the background job's day baseline and any known dayLow/dayHigh if the app hasn't seeded candles yet. */
     public static void saveFromApp(Context ctx, String json) {
         WidgetSnapshot next = parse(json);
         WidgetSnapshot prev = load(ctx);
         next.baseDate = prev.baseDate;
         next.refreshedAt = 0;
+        if (next.dayKey != null && next.dayKey.equals(prev.dayKey)) {
+            for (Bot b : next.bots) {
+                if (b.dayLow != null && b.dayHigh != null) continue;
+                for (Bot p : prev.bots) {
+                    if (b.id != null && b.id.equals(p.id)) {
+                        if (b.dayLow == null) b.dayLow = p.dayLow;
+                        if (b.dayHigh == null) b.dayHigh = p.dayHigh;
+                        break;
+                    }
+                }
+            }
+        }
         prefs(ctx).edit().putString("snapshot", next.toJson()).apply();
     }
 

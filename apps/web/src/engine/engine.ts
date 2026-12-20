@@ -583,7 +583,10 @@ export class Engine {
     this.updateStoch(sym);
     const live = this.livePrice.get(sym)?.price ?? null;
     const dayRange = this.refreshDayRange(sym, live, false);
-    if (dayRange) this.patchBots((v) => (v.detail.symbol === sym ? { dayRange } : {}));
+    if (dayRange) {
+      this.patchBots((v) => (v.detail.symbol === sym ? { dayRange } : {}));
+      this.maybeWriteWidget(true);
+    }
   }
 
   private onTrade(sym: string, price: number, ts: number): void {
@@ -688,6 +691,7 @@ export class Engine {
             `${livePrice.toFixed(prec)} (above ${oldHigh.toFixed(prec)})`,
           );
         }
+        this.lastWidgetWrite = 0;
       } else if (livePrice < prev.low) {
         const oldLow = prev.low;
         if (s.settings.dayRangeAlert && this.dedupe.shouldSend('day_range', sym, now, 'low')) {
@@ -698,6 +702,7 @@ export class Engine {
             `${livePrice.toFixed(prec)} (below ${oldLow.toFixed(prec)})`,
           );
         }
+        this.lastWidgetWrite = 0;
       }
     }
     this.dayRangeSeen.set(sym, { key, low: range.low, high: range.high });
@@ -1118,9 +1123,9 @@ export class Engine {
   private bgDayStart = new Map<string, { profit: number; grids: number | null }>();
   private lastWidgetWrite = 0;
 
-  /** Native apps only: hand the home-screen widget a fresh snapshot (at most once a minute). */
-  private maybeWriteWidget(): void {
-    if (!isNative() || Date.now() - this.lastWidgetWrite < 60_000) return;
+  /** Native apps only: hand the home-screen widget a fresh snapshot (at most once a minute unless forced). */
+  private maybeWriteWidget(force = false): void {
+    if (!isNative() || (!force && Date.now() - this.lastWidgetWrite < 60_000)) return;
     this.lastWidgetWrite = Date.now();
     const s = this.store.get();
     const bots = s.order
@@ -2026,6 +2031,7 @@ export class Engine {
         const dayRange = this.refreshDayRange(sym, live, false);
         this.patchBots((v) => (v.detail.symbol === sym ? { dayRange } : {}));
       }
+      this.maybeWriteWidget(true);
     }
   }
 

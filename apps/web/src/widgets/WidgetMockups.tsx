@@ -122,39 +122,38 @@ export function WidgetMockups() {
             </div>
           </Frame>
         )}
-        <Frame w={320} h={150} label={platform === 'android' ? 'Medium 4×2' : 'Medium'}>
+        <Frame w={320} h={168} label={platform === 'android' ? 'Medium 4×2' : 'Medium'}>
           <div className="flex h-full flex-col">
             <div className="flex items-baseline justify-between">
-              <span className="num text-[16px] font-semibold">{fmtUsd(equity)}</span>
+              <span className="num text-[15px] font-semibold">{fmtUsd(equity)}</span>
               <span className={`num text-[11px] ${(p.profit ?? 0) >= 0 ? 'text-up' : 'text-down'}`}>
                 {fmtSigned(p.profit)} today
               </span>
             </div>
-            <ul className="mt-1.5 space-y-1">
-              {bots.slice(0, 3).map((v) => (
-                <li key={v.detail.id} className="flex items-center gap-2 text-[12px]">
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: dot(v) }} />
-                  <span className="w-10 font-medium">{short(v.detail.symbol)}</span>
-                  <span className="num flex-1 text-right">{fmtPrice(v.price, v.pricePrecision)}</span>
-                  <span className="num w-14 text-right text-muted">
-                    {v.stoch['5m'] ? `K ${v.stoch['5m'].k.toFixed(0)}` : '—'}
-                  </span>
-                  <span
-                    className={`num w-14 text-right ${(botToday(v, settings).profit ?? 0) >= 0 ? 'text-up' : 'text-down'}`}
-                  >
-                    {fmtSigned(botToday(v, settings).profit)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {first?.dayRange && (
-              <div className="mt-1.5">
-                <DayRangeBar
-                  range={first.dayRange}
-                  precision={first.pricePrecision}
-                  mode={settings.dayRangeMode}
-                  compact
-                />
+            {first && (
+              <div className="my-auto flex flex-col items-center">
+                <div className="flex items-center gap-2">
+                  <MiniDial v={first} size={56} />
+                  <div className="text-left">
+                    <div className="text-[11px] text-muted">{short(first.detail.symbol)}</div>
+                    <div className="num text-[15px] leading-tight font-semibold">
+                      {fmtPrice(first.price, first.pricePrecision)}
+                    </div>
+                    <div className="num text-[10px] text-muted">
+                      {botToday(first, settings).grids ?? '—'} grids today
+                    </div>
+                  </div>
+                </div>
+                {first.dayRange && (
+                  <div className="mt-1.5 w-full px-2">
+                    <DayRangeBar
+                      range={first.dayRange}
+                      precision={first.pricePrecision}
+                      mode={settings.dayRangeMode}
+                      compact
+                    />
+                  </div>
+                )}
               </div>
             )}
             {footer}

@@ -53,15 +53,16 @@
         android:id="@+id/content"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
         android:layout_weight="1"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:gravity="center"
+        android:orientation="vertical">
 
         <ImageView
             android:id="@+id/gauge"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_gravity="center_horizontal"
             android:layout_weight="1"
             android:adjustViewBounds="true"
             android:contentDescription="Grid gauge"
@@ -69,11 +70,10 @@
 
         <LinearLayout
             android:id="@+id/paused_box"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:layout_weight="1"
-            android:gravity="center_horizontal"
+            android:gravity="center"
             android:orientation="vertical"
             android:visibility="gone">
 
@@ -92,7 +92,7 @@
                 android:fontFamily="monospace"
                 android:text="0"
                 android:textColor="#E6E8EE"
-                android:textSize="28sp"
+                android:textSize="26sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -115,11 +115,12 @@
 
         <LinearLayout
             android:id="@+id/bot_list"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:visibility="gone">
 
             <TextView
                 android:id="@+id/bot1"
@@ -150,14 +151,17 @@
                 android:textColor="#E6E8EE"
                 android:textSize="11sp" />
         </LinearLayout>
-    </LinearLayout>
 
-    <ImageView
-        android:id="@+id/day_range"
-        android:layout_width="match_parent"
-        android:layout_height="26dp"
-        android:layout_marginTop="4dp"
-        android:contentDescription="Daily price range"
-        android:scaleType="fitXY"
-        android:visibility="gone" />
+        <ImageView
+            android:id="@+id/day_range"
+            android:layout_width="match_parent"
+            android:layout_height="26dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="Daily price range"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </LinearLayout>
 </LinearLayout>

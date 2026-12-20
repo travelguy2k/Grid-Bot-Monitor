@@ -112,6 +112,19 @@ func gridCoordinate(_ g: GridInfo, _ price: Double) -> Double {
     }
 }
 
+func gridLevel(_ g: GridInfo, _ i: Int) -> Double {
+    guard g.rows > 0, g.upper > g.lower else { return 0 }
+    switch g.mode {
+    case "inverse":
+        let hi = 1 / g.lower, lo = 1 / g.upper
+        return 1 / (hi - (hi - lo) * Double(i) / Double(g.rows))
+    case "geometric" where g.lower > 0:
+        return g.lower * pow(g.upper / g.lower, Double(i) / Double(g.rows))
+    default:
+        return g.lower + Double(i) * (g.upper - g.lower) / Double(g.rows)
+    }
+}
+
 /// Lines crossed since the pause: + up (sells waiting), − down (buys waiting).
 func linesSincePause(_ b: BotSnap) -> Int? {
     guard b.paused, let g = b.grid, let ref = b.pauseLine, let p = b.price, g.rows > 0 else { return nil }
@@ -306,33 +319,122 @@ struct DayRangeBar: View {
     }
 }
 
+struct ArcShape: Shape {
+    let startDeg: Double
+    let endDeg: Double
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let r = min(rect.width / 2 - 6, rect.height - 6)
+        let center = CGPoint(x: rect.midX, y: rect.height - 4)
+        p.addArc(center: center, radius: max(4, r), startAngle: .degrees(startDeg), endAngle: .degrees(endDeg), clockwise: false)
+        return p
+    }
+}
+
+struct GridGaugeView: View {
+    let bot: BotSnap
+    var body: some View {
+        if let g = bot.grid, let price = bot.price, g.rows > 0, g.upper > g.lower {
+            let coord = gridCoordinate(g, price)
+            let centreLine = max(1, min(max(1, g.rows - 1), safeInt(coord.rounded()) ?? 1))
+            let start = centreLine - 1
+            let ratio = max(0.0, min(1.0, (coord - Double(start)) / 2.0))
+            let buy = gridLevel(g, start)
+            let sell = gridLevel(g, start + 2)
+            let lean = ratio * 2.0 - 1.0
+            let tint = lean < -0.02 ? downColor : lean > 0.02 ? upColor : Color.primary
+            let angle = 180.0 + 180.0 * ratio
+            VStack(spacing: 1) {
+                ZStack {
+                    ArcShape(startDeg: 180, endDeg: 360)
+                        .stroke(Color.secondary.opacity(0.25), style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    if ratio >= 0.5 {
+                        ArcShape(startDeg: angle, endDeg: 360)
+                            .stroke(upColor.opacity(0.85), style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    } else {
+                        ArcShape(startDeg: 180, endDeg: angle)
+                            .stroke(downColor.opacity(0.85), style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    }
+                    GeometryReader { geo in
+                        let r = max(4, min(geo.size.width / 2 - 6, geo.size.height - 6))
+                        let cx = geo.size.width / 2
+                        let cy = geo.size.height - 4
+                        let rad = angle * .pi / 180.0
+                        let px = cx + r * cos(rad)
+                        let py = cy + r * sin(rad)
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 8, height: 8)
+                            .position(x: px, y: py)
+                    }
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 8)
+                        Text("\(bot.name) · \(fmtPrice(price, bot.precision))")
+                            .font(.system(size: 9, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text(bot.gridsToday.flatMap { safeInt($0) }.map { String($0) } ?? "—")
+                            .font(.system(size: 18, weight: .bold).monospacedDigit())
+                        Text("GRIDS TODAY")
+                            .font(.system(size: 7, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.bottom, 2)
+                }
+                .frame(width: 148, height: 74)
+                HStack {
+                    Text(fmtPrice(buy, bot.precision)).foregroundStyle(downColor)
+                    Spacer()
+                    Text(fmtPrice(sell, bot.precision)).foregroundStyle(upColor)
+                }
+                .font(.system(size: 9).monospacedDigit())
+                .frame(width: 156)
+            }
+        }
+    }
+}
+
 struct MediumView: View {
     let snap: Snap?
     var problem: String? = nil
     var body: some View {
         let bots = snap?.bots?.filter { $0.status != "canceled" } ?? []
         let paused = bots.first(where: { $0.paused && $0.pauseLine != nil })
-        let primary = bots.first(where: { $0.dayLow != nil && $0.dayHigh != nil && $0.price != nil })
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text("GridPilot").font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    if let eq = snap?.equity {
-                        Text(String(format: "$%.2f", eq)).font(.system(size: 12).monospacedDigit())
-                        Text(fmtSigned(snap?.todayPnl))
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle((snap?.todayPnl ?? 0) >= 0 ? upColor : downColor)
-                    }
+        let gaugeBot = bots.first(where: { ($0.grid?.rows ?? 0) > 0 && $0.price != nil })
+        let primary = paused ?? gaugeBot ?? bots.first
+        VStack(spacing: 4) {
+            HStack {
+                Text("GridPilot").font(.system(size: 12, weight: .semibold))
+                Spacer()
+                if let eq = snap?.equity {
+                    Text(String(format: "$%.2f", eq)).font(.system(size: 12).monospacedDigit())
+                    Text(fmtSigned(snap?.todayPnl))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle((snap?.todayPnl ?? 0) >= 0 ? upColor : downColor)
                 }
-                ForEach(bots.prefix(3)) { BotRow(bot: $0) }
-                if bots.isEmpty { Text("No bots yet. Open GridPilot.").font(.system(size: 11)).foregroundStyle(.secondary) }
-                if let primary { DayRangeBar(bot: primary) }
-                Spacer(minLength: 0)
-                Updated(snap: snap, problem: problem)
             }
+            Spacer(minLength: 0)
             if let p = paused {
-                PausedBox(bot: p).frame(width: 110)
+                PausedBox(bot: p).frame(maxWidth: .infinity)
+            } else if let g = gaugeBot {
+                GridGaugeView(bot: g).frame(maxWidth: .infinity)
+            } else if !bots.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(bots.prefix(3)) { BotRow(bot: $0) }
+                }
+            } else {
+                Text("No bots yet. Open GridPilot.").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            if let primary, primary.dayLow != nil, primary.dayHigh != nil, primary.price != nil {
+                DayRangeBar(bot: primary)
+                    .padding(.horizontal, 12)
+            }
+            Spacer(minLength: 0)
+            HStack {
+                Updated(snap: snap, problem: problem)
+                Spacer()
+                if bots.count > 1 {
+                    Text("\(bots.count) bots").font(.system(size: 9)).foregroundStyle(.secondary)
+                }
             }
         }
     }

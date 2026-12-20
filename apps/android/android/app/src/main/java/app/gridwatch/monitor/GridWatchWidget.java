@@ -95,9 +95,9 @@ public class GridWatchWidget extends AppWidgetProvider {
             }
         }
         if (gaugeBot != null) {
-            v.setImageViewBitmap(R.id.gauge, GaugeRenderer.draw(gaugeBot, (int) (170 * density), density, stale));
+            v.setImageViewBitmap(R.id.gauge, GaugeRenderer.draw(gaugeBot, (int) (240 * density), density, stale));
         }
-        // Paused: the right side shows grid lines crossed since the pause, like the app's counter.
+        // Paused: show the centered paused counter; otherwise show the centered gauge + daily H/L line.
         WidgetSnapshot.Bot pausedBot = null;
         for (WidgetSnapshot.Bot b : s.bots) {
             if ("paused".equals(b.status) && b.pauseLine != null && b.price != null && b.rows > 0) {
@@ -106,14 +106,17 @@ public class GridWatchWidget extends AppWidgetProvider {
             }
         }
         if (hasPausedBox()) {
-            if (pausedBot != null) bindPaused(v, pausedBot);
-            v.setViewVisibility(R.id.paused_box, pausedBot != null ? android.view.View.VISIBLE : android.view.View.GONE);
-            v.setViewVisibility(R.id.bot_list, pausedBot != null ? android.view.View.GONE : android.view.View.VISIBLE);
-            WidgetSnapshot.Bot rangeBot = gaugeBot != null ? gaugeBot : (!s.bots.isEmpty() ? s.bots.get(0) : null);
+            boolean showPaused = pausedBot != null;
+            boolean showGauge = !showPaused && gaugeBot != null;
+            if (showPaused) bindPaused(v, pausedBot);
+            v.setViewVisibility(R.id.paused_box, showPaused ? android.view.View.VISIBLE : android.view.View.GONE);
+            v.setViewVisibility(R.id.gauge, showGauge ? android.view.View.VISIBLE : android.view.View.GONE);
+            v.setViewVisibility(R.id.bot_list, !showPaused && !showGauge ? android.view.View.VISIBLE : android.view.View.GONE);
+            WidgetSnapshot.Bot rangeBot = pausedBot != null ? pausedBot : gaugeBot != null ? gaugeBot : (!s.bots.isEmpty() ? s.bots.get(0) : null);
             boolean hasRange = rangeBot != null && rangeBot.dayLow != null && rangeBot.dayHigh != null && rangeBot.price != null;
             v.setViewVisibility(R.id.day_range, hasRange ? android.view.View.VISIBLE : android.view.View.GONE);
             if (hasRange) {
-                v.setImageViewBitmap(R.id.day_range, GaugeRenderer.drawDayRange(rangeBot, (int) (320 * density), density, stale));
+                v.setImageViewBitmap(R.id.day_range, GaugeRenderer.drawDayRange(rangeBot, (int) (300 * density), density, stale));
             }
         }
         int[] rows = {R.id.bot1, R.id.bot2, R.id.bot3};
