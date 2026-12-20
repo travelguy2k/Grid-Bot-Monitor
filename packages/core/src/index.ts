@@ -29,6 +29,7 @@ export * from './triggers/scheduler.js';
 export * from './stats/time.js';
 export * from './stats/apr.js';
 export * from './stats/daily.js';
+export * from './stats/dayRange.js';
 export * from './stats/funding.js';
 export * from './stats/drawdown.js';
 

@@ -42,6 +42,9 @@ public final class WidgetSnapshot {
         public Double pauseLine;
         /** True for coin-margined futures grids, where gridProfit / todayProfit are in the coin, not USDT. */
         public boolean coinMargined;
+        /** Daily (or rolling 24h) low and high prices for the wide widget's range bar. */
+        public Double dayLow;
+        public Double dayHigh;
 
         /** Today's grid profit in USD (coin-margined bots earn in the coin, so multiply by price). */
         public Double todayProfitUsd() {
@@ -102,6 +105,8 @@ public final class WidgetSnapshot {
                     x.gridsToday = optD(b, "gridsToday");
                     x.pauseLine = optD(b, "pauseLine");
                     x.coinMargined = b.optBoolean("coinMargined", false);
+                    x.dayLow = optD(b, "dayLow");
+                    x.dayHigh = optD(b, "dayHigh");
                     JSONObject g = b.optJSONObject("grid");
                     if (g != null) {
                         x.lower = optD(g, "lower");
@@ -145,6 +150,8 @@ public final class WidgetSnapshot {
                 o.put("gridsToday", b.gridsToday == null ? JSONObject.NULL : b.gridsToday);
                 o.put("pauseLine", b.pauseLine == null ? JSONObject.NULL : b.pauseLine);
                 o.put("coinMargined", b.coinMargined);
+                o.put("dayLow", b.dayLow == null ? JSONObject.NULL : b.dayLow);
+                o.put("dayHigh", b.dayHigh == null ? JSONObject.NULL : b.dayHigh);
                 if (b.lower != null && b.upper != null && b.rows > 0) {
                     JSONObject g = new JSONObject();
                     g.put("lower", b.lower);

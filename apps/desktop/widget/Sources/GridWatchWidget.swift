@@ -28,6 +28,8 @@ struct BotSnap: Decodable, Identifiable {
     let gridsToday: Double?
     let pauseLine: Double?
     let coinMargined: Bool?
+    let dayLow: Double?
+    let dayHigh: Double?
     let grid: GridInfo?
 
     var name: String { short ?? symbol ?? "Bot" }
@@ -259,12 +261,58 @@ struct SmallView: View {
     }
 }
 
+struct DayRangeBar: View {
+    let bot: BotSnap
+    var body: some View {
+        if let rawLow = bot.dayLow, let rawHigh = bot.dayHigh, let px = bot.price,
+           rawLow.isFinite, rawHigh.isFinite, px.isFinite {
+            let low = min(rawLow, px)
+            let high = max(rawHigh, px)
+            let span = high - low
+            let pct = span > 0 ? min(1.0, max(0.0, (px - low) / span)) : 0.5
+            let extreme = pct <= 0.10 || pct >= 0.90
+            let tint = pct < 0.48 ? upColor : pct > 0.52 ? downColor : Color.secondary
+            VStack(spacing: 2) {
+                HStack {
+                    Text("L \(fmtPrice(low, bot.precision))")
+                        .foregroundStyle(extreme && pct <= 0.5 ? tint : .secondary)
+                    Spacer()
+                    Text("\(bot.name) day range").foregroundStyle(.secondary)
+                    Spacer()
+                    Text("H \(fmtPrice(high, bot.precision))")
+                        .foregroundStyle(extreme && pct >= 0.5 ? tint : .secondary)
+                }
+                .font(.system(size: 8.5).monospacedDigit())
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let mid = w * 0.5
+                    let pos = w * pct
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.25)).frame(height: 4)
+                        Capsule()
+                            .fill(tint.opacity(0.85))
+                            .frame(width: max(3, abs(pos - mid)), height: 4)
+                            .offset(x: min(mid, pos))
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 7, height: 7)
+                            .shadow(color: extreme ? tint.opacity(0.9) : .clear, radius: extreme ? 4 : 0)
+                            .offset(x: max(0, min(w - 7, pos - 3.5)))
+                    }
+                }
+                .frame(height: 7)
+            }
+        }
+    }
+}
+
 struct MediumView: View {
     let snap: Snap?
     var problem: String? = nil
     var body: some View {
         let bots = snap?.bots?.filter { $0.status != "canceled" } ?? []
         let paused = bots.first(where: { $0.paused && $0.pauseLine != nil })
+        let primary = bots.first(where: { $0.dayLow != nil && $0.dayHigh != nil && $0.price != nil })
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
@@ -279,6 +327,7 @@ struct MediumView: View {
                 }
                 ForEach(bots.prefix(3)) { BotRow(bot: $0) }
                 if bots.isEmpty { Text("No bots yet. Open GridPilot.").font(.system(size: 11)).foregroundStyle(.secondary) }
+                if let primary { DayRangeBar(bot: primary) }
                 Spacer(minLength: 0)
                 Updated(snap: snap, problem: problem)
             }

@@ -226,6 +226,7 @@ export interface ResumePlan {
 // ---------------------------------------------------------------- stats
 
 export type DayBoundary = 'local' | 'utc';
+export type DayRangeMode = 'midnight' | '24h';
 
 export interface BotSnapshot {
   botId: string;
@@ -293,6 +294,7 @@ export type AlertType =
   | 'control_failed'
   | 'connection_lost'
   | 'stoch_rsi'
+  | 'day_range'
   | 'funding'
   | 'event';
 

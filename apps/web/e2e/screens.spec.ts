@@ -253,3 +253,24 @@ test('stoch rsi: combined extremes (5/95) and early turn up/down toggles', async
   await sheet.getByTestId('stoch-low-toggle').click();
   await expect(sheet.getByTestId('plan-summary')).toContainText('bearish cross in OB (95)');
 });
+
+test('daily range bar (Option A), midnight/24h switch, wide widget preview, and no grid-crossed in activity', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  const card = page.getByTestId('bot-card-XRP');
+  const rangeBar = card.getByTestId('day-range-bar');
+  await expect(rangeBar).toBeVisible({ timeout: 15_000 });
+  await expect(rangeBar).toContainText('Day range');
+  // Switch to Rolling 24h in Settings and verify wide widget preview also shows the day range bar
+  await page.getByTestId('tab-settings').click();
+  await expect(page.getByTestId('widget-day-range')).toBeVisible();
+  await page.getByTestId('day-range-mode-setting').getByRole('radio', { name: 'Rolling 24h' }).click();
+  await page.getByTestId('tab-overview').click();
+  await expect(card.getByTestId('day-range-bar')).toContainText('24h range');
+  // Push a demo spike: Recent activity must never log "Grid crossed"
+  await page.getByRole('button', { name: 'XRP spike +3%' }).click();
+  await page.waitForTimeout(2_000);
+  await expect(page.getByText('Grid crossed')).toHaveCount(0);
+});

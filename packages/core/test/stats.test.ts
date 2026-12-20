@@ -4,6 +4,7 @@ import {
   averages,
   avgDailyEarningInBase,
   combinedApr,
+  computeDayRange,
   dayKey,
   dayLengthMs,
   daysRunning,
@@ -219,5 +220,34 @@ describe('drawdown', () => {
     expect(d.max).toBeCloseTo(-10);
     expect(d.current).toBeCloseTo(-5);
     expect(historyGaps(pts, 3_600_000)).toEqual([{ from: 120_000, to: 7_200_000 }]);
+  });
+});
+
+describe('computeDayRange', () => {
+  const c = (openTime: number, low: number, high: number) => ({
+    openTime,
+    open: (low + high) / 2,
+    high,
+    low,
+    close: (low + high) / 2,
+    volume: 10,
+    closed: true,
+  });
+
+  it('ignores candles before windowStartMs and merges livePrice', () => {
+    const start = 1_000_000;
+    const candles = [c(start - 3_600_000, 1.0, 5.0), c(start, 2.0, 2.5), c(start + 900_000, 2.1, 2.8)];
+    const r = computeDayRange(candles, 2.6, start)!;
+    expect(r.low).toBe(2.0);
+    expect(r.high).toBe(2.8);
+    expect(r.pct).toBeCloseTo(75, 5);
+    // Live price breaking new high expands range and pins pct to 100
+    const rHigh = computeDayRange(candles, 3.0, start)!;
+    expect(rHigh.high).toBe(3.0);
+    expect(rHigh.pct).toBe(100);
+    // Live price breaking new low expands range and pins pct to 0
+    const rLow = computeDayRange(candles, 1.8, start)!;
+    expect(rLow.low).toBe(1.8);
+    expect(rLow.pct).toBe(0);
   });
 });

@@ -18,6 +18,8 @@ public class WidgetSnapshotTest {
         usdtBot.price = 90000.0;
         usdtBot.todayProfit = 12.50;
         usdtBot.coinMargined = false;
+        usdtBot.dayLow = 88500.0;
+        usdtBot.dayHigh = 91200.0;
 
         WidgetSnapshot.Bot coinBot = new WidgetSnapshot.Bot();
         coinBot.id = "cm-1";
@@ -32,6 +34,9 @@ public class WidgetSnapshotTest {
         WidgetSnapshot roundTrip = WidgetSnapshot.parse(snap.toJson());
         assertEquals(2, roundTrip.bots.size());
         assertTrue(roundTrip.bots.get(1).coinMargined);
+        assertEquals(88500.0, roundTrip.bots.get(0).dayLow, 1e-6);
+        assertEquals(91200.0, roundTrip.bots.get(0).dayHigh, 1e-6);
+        assertNull(roundTrip.bots.get(1).dayLow);
         assertEquals(12.50, roundTrip.bots.get(0).todayProfitUsd(), 1e-6);
         assertEquals(25.00, roundTrip.bots.get(1).todayProfitUsd(), 1e-6);
         assertEquals(37.50, roundTrip.todayGridProfit(), 1e-6);

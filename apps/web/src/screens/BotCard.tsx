@@ -2,6 +2,7 @@ import { describeCondition, summarizePlan } from '@gridwatch/core';
 import { engine, short, type BotView } from '../engine/engine';
 import { summarizeTriggerProfile } from '../engine/triggerProfiles';
 import { useStore } from '../engine/store';
+import { DayRangeBar } from '../ui/DayRangeBar';
 import { GridGauge, type GaugeTrigger } from '../ui/GridGauge';
 import { IndicatorBackdrop } from '../ui/IndicatorBackdrop';
 import { PausedCounter } from '../ui/PausedCounter';
@@ -354,6 +355,15 @@ export function BotCard({ id }: { id: string }) {
                   />
                 )}
               </div>
+            )}
+
+            {/* Option A: Daily low/high line gauge directly below the gauge, above stats. */}
+            {v.dayRange && (
+              <DayRangeBar
+                range={v.dayRange}
+                precision={prec}
+                mode={settings.dayRangeMode}
+              />
             )}
 
             {/* One slim stats line; each item still opens its detail sheet. */}

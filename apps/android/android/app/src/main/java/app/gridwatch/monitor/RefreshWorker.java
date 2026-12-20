@@ -115,7 +115,16 @@ public class RefreshWorker extends Worker {
                 ? b.completedGrids - b.dayStartGrids : null;
             if (!prices.containsKey(info.symbol)) prices.put(info.symbol, client.lastPrice(info.symbol));
             Double p = prices.get(info.symbol);
-            if (p != null) b.price = p;
+            if (p != null) {
+                b.price = p;
+                if (rebase) {
+                    b.dayLow = p;
+                    b.dayHigh = p;
+                } else {
+                    if (b.dayLow == null || p < b.dayLow) b.dayLow = p;
+                    if (b.dayHigh == null || p > b.dayHigh) b.dayHigh = p;
+                }
+            }
             // Paused while the app was closed: start the widget's counter at the nearest line.
             if (!"paused".equals(b.status)) b.pauseLine = null;
             else if (b.pauseLine == null && b.price != null && b.rows > 0 && b.lower != null && b.upper != null) {

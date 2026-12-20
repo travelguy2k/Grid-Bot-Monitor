@@ -10,6 +10,7 @@ import {
   TIMEFRAME_MS,
   WATCH_GAP_MS,
   applySnapshot,
+  computeDayRange,
   crossedDuringGap,
   dayKey,
   detectCapabilities,
@@ -30,9 +31,11 @@ import {
   type AuditEntry,
   type BotDetail,
   type BotSummary,
+  type Candle,
   type Capabilities,
   type CrossingEvent,
   type DailyStatsRow,
+  type DayRange,
   type Direction,
   type QuickPauseOffset,
   type ResumePlan,
@@ -125,6 +128,7 @@ export interface BotView {
   mark: number | null;
   price15mAgo: number | null;
   move5m: number | null;
+  dayRange: DayRange | null;
   crossing: CrossingEvent | null;
   stoch: Record<StochTf, StochRsiReading | null>;
   nextClose: Record<StochTf, number>;
@@ -253,6 +257,8 @@ export class Engine {
   private pauseHistory = new PauseHistory();
   /** Stoch RSI alert state per market symbol. */
   private stochAlertState = new Map<string, StochAlertState>();
+  /** Seen daily/24h high & low per market symbol for new-extreme alerts. */
+  private dayRangeSeen = new Map<string, { key: string; low: number; high: number }>();
   private dedupe = new AlertDeduper();
   private lastWatchedAt = Date.now();
   private savedLastWatchedAt: number | null = null;
@@ -435,6 +441,7 @@ export class Engine {
       mark: null,
       price15mAgo: null,
       move5m: null,
+      dayRange: null,
       crossing: null,
       stoch: { '5m': null, '15m': null, '1h': null },
       nextClose: { '5m': 0, '15m': 0, '1h': 0 },
@@ -574,6 +581,9 @@ export class Engine {
     }
     this.candles.set(sym, map);
     this.updateStoch(sym);
+    const live = this.livePrice.get(sym)?.price ?? null;
+    const dayRange = this.refreshDayRange(sym, live, false);
+    if (dayRange) this.patchBots((v) => (v.detail.symbol === sym ? { dayRange } : {}));
   }
 
   private onTrade(sym: string, price: number, ts: number): void {
@@ -629,6 +639,7 @@ export class Engine {
         if (closed1m) plan.priceWatcher.onCandleClose(closed1m);
       }
     }
+    const dayRange = this.refreshDayRange(sym, price, true);
     this.patchBots((v, id) =>
       v.detail.symbol !== sym
         ? {}
@@ -637,16 +648,60 @@ export class Engine {
             price,
             move5m: spike?.movePct(5 * 60_000, ts) ?? null,
             price15mAgo: spike?.priceAgo(15 * 60_000, ts) ?? null,
+            dayRange,
             crossing: crossings[id] ?? v.crossing,
           },
     );
-    for (const [id, cx] of Object.entries(crossings)) {
-      this.activity(
-        'cross',
-        sym,
-        `Grid crossed ${cx.direction === 'up' ? '▲' : '▼'} ${cx.level.toFixed(s.bots[id]!.pricePrecision)}`,
-      );
+  }
+
+  private refreshDayRange(sym: string, livePrice: number | null, notify: boolean): DayRange | null {
+    const s = this.store.get();
+    const now = Date.now();
+    const mode = s.settings.dayRangeMode ?? 'midnight';
+    const windowStart = mode === '24h' ? now - 86_400_000 : startOfDay(now, s.settings.dayBoundary, TZ);
+    const builders = this.candles.get(sym);
+    const candles: Candle[] = [];
+    if (builders) {
+      const s15 = builders['15m'].series;
+      if (!s15.length || s15[0]!.openTime > windowStart) candles.push(...builders['1h'].series);
+      candles.push(...s15, ...builders['5m'].series, ...builders['1m'].series);
     }
+    const range = computeDayRange(candles, livePrice, windowStart);
+    if (!range) return null;
+    const key = mode === '24h' ? '24h' : dayKey(now, s.settings.dayBoundary, TZ);
+    const prev = this.dayRangeSeen.get(sym);
+    if (!prev || prev.key !== key) {
+      this.dayRangeSeen.set(sym, { key, low: range.low, high: range.high });
+      return range;
+    }
+    if (notify && livePrice !== null && livePrice > 0) {
+      const bot = s.order.map((id) => s.bots[id]!).find((v) => v.detail.symbol === sym);
+      const prec = bot?.pricePrecision ?? 4;
+      const label = mode === '24h' ? '24h' : 'daily';
+      if (livePrice > prev.high) {
+        const oldHigh = prev.high;
+        if (s.settings.dayRangeAlert && this.dedupe.shouldSend('day_range', sym, now, 'high')) {
+          this.raise(
+            'day_range',
+            sym,
+            `${short(sym)} new ${label} high`,
+            `${livePrice.toFixed(prec)} (above ${oldHigh.toFixed(prec)})`,
+          );
+        }
+      } else if (livePrice < prev.low) {
+        const oldLow = prev.low;
+        if (s.settings.dayRangeAlert && this.dedupe.shouldSend('day_range', sym, now, 'low')) {
+          this.raise(
+            'day_range',
+            sym,
+            `${short(sym)} new ${label} low`,
+            `${livePrice.toFixed(prec)} (below ${oldLow.toFixed(prec)})`,
+          );
+        }
+      }
+    }
+    this.dayRangeSeen.set(sym, { key, low: range.low, high: range.high });
+    return range;
   }
 
   private updateStoch(sym: string): void {
@@ -1091,6 +1146,8 @@ export class Engine {
           grid: 'grid' in d ? { ...d.grid } : null,
           pauseLine: d.status === 'paused' ? (v.pauseRecord?.ref?.line ?? null) : null,
           coinMargined: d.kind === 'futures_grid' && d.coinMargined,
+          dayLow: v.dayRange?.low ?? null,
+          dayHigh: v.dayRange?.high ?? null,
         };
       });
     const snap: WidgetSnapshot = {
@@ -1962,6 +2019,14 @@ export class Engine {
     if (patch.spike || patch.perSymbolSpike)
       for (const sym of this.symbols())
         this.spikes.set(sym, new SpikeDetector(sym, this.spikeThresholds(sym)));
+    if (patch.dayRangeMode || patch.dayBoundary) {
+      this.dayRangeSeen.clear();
+      for (const sym of this.symbols()) {
+        const live = this.livePrice.get(sym)?.price ?? null;
+        const dayRange = this.refreshDayRange(sym, live, false);
+        this.patchBots((v) => (v.detail.symbol === sym ? { dayRange } : {}));
+      }
+    }
   }
 
   setTab(tab: Tab): void {

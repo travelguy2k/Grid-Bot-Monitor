@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { engine, short, type BotView } from '../engine/engine';
 import { useStore } from '../engine/store';
 import { botToday, portfolioToday } from '../ui/botStats';
+import { DayRangeBar } from '../ui/DayRangeBar';
 import { fmtPrice, fmtSigned, fmtTime, fmtUsd } from '../ui/format';
 import { Segmented } from '../ui/primitives';
 
@@ -146,6 +147,16 @@ export function WidgetMockups() {
                 </li>
               ))}
             </ul>
+            {first?.dayRange && (
+              <div className="mt-1.5">
+                <DayRangeBar
+                  range={first.dayRange}
+                  precision={first.pricePrecision}
+                  mode={settings.dayRangeMode}
+                  compact
+                />
+              </div>
+            )}
             {footer}
           </div>
         </Frame>

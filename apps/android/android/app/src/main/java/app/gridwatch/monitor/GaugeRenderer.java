@@ -196,4 +196,92 @@ public final class GaugeRenderer {
         }
         return bmp;
     }
+
+    /**
+     * Horizontal daily low/high line gauge for the wider 4×2 widget, matching the app's green →
+     * gray → red color ramp and glowing halo at the extremes (within 10% of low or high).
+     */
+    public static Bitmap drawDayRange(WidgetSnapshot.Bot b, int widthPx, float density, boolean stale) {
+        int w = Math.max(100, widthPx);
+        int h = (int) (26 * density);
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        if (b == null || b.dayLow == null || b.dayHigh == null || b.price == null) return bmp;
+        Canvas c = new Canvas(bmp);
+        double low = Math.min(b.dayLow, b.price);
+        double high = Math.max(b.dayHigh, b.price);
+        double span = high - low;
+        double pct = span > 0 ? Math.max(0.0, Math.min(100.0, ((b.price - low) / span) * 100.0)) : 50.0;
+        double d = (pct - 50.0) / 50.0;
+        int color;
+        if (Math.abs(d) < 0.02) {
+            color = MUTED;
+        } else {
+            double x = Math.abs(d);
+            int mid = d < 0 ? UP : DOWN;
+            int vivid = d < 0 ? UP_VIVID : DOWN_VIVID;
+            color = x <= 0.7 ? mix(MUTED, mid, x / 0.7) : mix(mid, vivid, (x - 0.7) / 0.3);
+        }
+        boolean extreme = pct <= 10.0 || pct >= 90.0;
+        float pad = 4 * density;
+
+        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setTextSize(9 * density);
+        float labelY = 10 * density;
+
+        text.setTextAlign(Paint.Align.LEFT);
+        text.setColor(extreme && pct <= 50.0 ? color : MUTED);
+        text.setFakeBoldText(extreme && pct <= 50.0);
+        c.drawText("L " + fmtPrice(low, b.precision), pad, labelY, text);
+
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setColor(MUTED);
+        text.setFakeBoldText(false);
+        c.drawText((b.shortName == null ? "" : b.shortName + " ") + "DAY RANGE", w / 2f, labelY, text);
+
+        text.setTextAlign(Paint.Align.RIGHT);
+        text.setColor(extreme && pct >= 50.0 ? color : MUTED);
+        text.setFakeBoldText(extreme && pct >= 50.0);
+        c.drawText("H " + fmtPrice(high, b.precision), w - pad, labelY, text);
+
+        float barY = 19 * density;
+        float barH = 5 * density;
+        float barLeft = pad;
+        float barRight = w - pad;
+        float barW = barRight - barLeft;
+        float r = barH / 2f;
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(TRACK);
+        c.drawRoundRect(new RectF(barLeft, barY - r, barRight, barY + r), r, r, p);
+
+        // Extreme zone end tints (10% each side).
+        float zoneW = barW * 0.10f;
+        p.setColor(Color.argb(70, Color.red(UP), Color.green(UP), Color.blue(UP)));
+        c.drawRoundRect(new RectF(barLeft, barY - r, barLeft + zoneW, barY + r), r, r, p);
+        p.setColor(Color.argb(70, Color.red(DOWN), Color.green(DOWN), Color.blue(DOWN)));
+        c.drawRoundRect(new RectF(barRight - zoneW, barY - r, barRight, barY + r), r, r, p);
+
+        // Active fill from midpoint to current price.
+        float midX = barLeft + barW * 0.5f;
+        float curX = barLeft + barW * (float) (pct / 100.0);
+        p.setColor(color);
+        p.setAlpha(215);
+        c.drawRoundRect(new RectF(Math.min(midX, curX), barY - r, Math.max(midX, curX), barY + r), r, r, p);
+
+        // Glowing halo when at an extreme.
+        if (extreme) {
+            p.setColor(Color.argb(95, Color.red(color), Color.green(color), Color.blue(color)));
+            c.drawCircle(curX, barY, 6.5f * density, p);
+        }
+        p.setColor(color);
+        p.setAlpha(255);
+        c.drawCircle(curX, barY, 4 * density, p);
+        if (stale) {
+            Paint dim = new Paint();
+            dim.setColor(Color.argb(110, 11, 13, 18));
+            c.drawRect(0, 0, w, h, dim);
+        }
+        return bmp;
+    }
 }

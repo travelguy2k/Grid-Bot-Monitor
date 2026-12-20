@@ -88,6 +88,9 @@ export interface WidgetBot {
   pauseLine?: number | null;
   /** Coin-margined futures grid: gridProfit / todayProfit are in the coin, not USDT. */
   coinMargined?: boolean;
+  /** Daily (or rolling 24h) low and high prices for the wide widget's range bar. */
+  dayLow?: number | null;
+  dayHigh?: number | null;
 }
 
 /** What the background job needs to check Stoch RSI and notify while the app is closed. */

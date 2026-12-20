@@ -211,6 +211,12 @@ export function Alerts() {
           onChange={(n) => void engine.updateSettings({ liqWarnPct: n })}
         />
         <Toggle
+          checked={settings.dayRangeAlert}
+          onChange={(dayRangeAlert) => void engine.updateSettings({ dayRangeAlert })}
+          label="New daily high / low"
+          hint="Notifies when a bot's price breaks a new high or low for the day (or rolling 24h window)."
+        />
+        <Toggle
           checked={settings.notifications && perm === 'granted'}
           label={native ? 'Notifications' : 'Browser notifications'}
           hint={

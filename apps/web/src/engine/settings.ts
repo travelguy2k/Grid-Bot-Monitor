@@ -5,6 +5,7 @@ import {
   DEFAULT_STOCH_RSI,
   type AntiWick,
   type DayBoundary,
+  type DayRangeMode,
   type QuickPauseDefaults,
   type StochCondition,
   type StochRsiSettings,
@@ -72,6 +73,8 @@ export interface Settings {
   perSymbolSpike: Record<string, { pct5m: number; pct15m: number }>;
   liqWarnPct: number;
   dayBoundary: DayBoundary;
+  /** Daily low/high gauge window: since midnight (matching dayBoundary) or rolling 24h. */
+  dayRangeMode: DayRangeMode;
   statsRange: 'since_start' | '7d' | '30d';
   excludePaused: boolean;
   earnCurrency: 'quote' | 'base';
@@ -85,6 +88,8 @@ export interface Settings {
   alertSound: boolean;
   /** Stoch RSI overbought / oversold alerts (alerts only, never pause or resume). */
   stochAlert: StochAlertRule;
+  /** Notify when a bot's price hits a new daily high or low. */
+  dayRangeAlert: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -133,6 +138,7 @@ export const DEFAULT_SETTINGS: Settings = {
   perSymbolSpike: {},
   liqWarnPct: 20,
   dayBoundary: 'local',
+  dayRangeMode: 'midnight',
   statsRange: 'since_start',
   excludePaused: false,
   earnCurrency: 'quote',
@@ -144,4 +150,5 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: false,
   alertSound: true,
   stochAlert: { ...DEFAULT_STOCH_ALERT },
+  dayRangeAlert: true,
 };

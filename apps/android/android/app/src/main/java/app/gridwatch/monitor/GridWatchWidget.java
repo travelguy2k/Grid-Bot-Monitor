@@ -109,6 +109,12 @@ public class GridWatchWidget extends AppWidgetProvider {
             if (pausedBot != null) bindPaused(v, pausedBot);
             v.setViewVisibility(R.id.paused_box, pausedBot != null ? android.view.View.VISIBLE : android.view.View.GONE);
             v.setViewVisibility(R.id.bot_list, pausedBot != null ? android.view.View.GONE : android.view.View.VISIBLE);
+            WidgetSnapshot.Bot rangeBot = gaugeBot != null ? gaugeBot : (!s.bots.isEmpty() ? s.bots.get(0) : null);
+            boolean hasRange = rangeBot != null && rangeBot.dayLow != null && rangeBot.dayHigh != null && rangeBot.price != null;
+            v.setViewVisibility(R.id.day_range, hasRange ? android.view.View.VISIBLE : android.view.View.GONE);
+            if (hasRange) {
+                v.setImageViewBitmap(R.id.day_range, GaugeRenderer.drawDayRange(rangeBot, (int) (320 * density), density, stale));
+            }
         }
         int[] rows = {R.id.bot1, R.id.bot2, R.id.bot3};
         for (int i = 0; i < rows.length; i++) {

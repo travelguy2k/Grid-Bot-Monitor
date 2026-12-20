@@ -318,6 +318,19 @@ export function Settings() {
             ]}
           />
         </div>
+        <div className="mt-2" data-testid="day-range-mode-setting">
+          <div className="mb-1 text-[13px] text-muted">Daily low / high gauge window</div>
+          <Segmented
+            size="sm"
+            value={s.dayRangeMode}
+            onChange={(dayRangeMode) => set({ dayRangeMode })}
+            label="Daily low / high window"
+            options={[
+              { value: 'midnight', label: 'Since midnight' },
+              { value: '24h', label: 'Rolling 24h' },
+            ]}
+          />
+        </div>
         <Toggle
           checked={s.excludePaused}
           onChange={(excludePaused) => set({ excludePaused })}
