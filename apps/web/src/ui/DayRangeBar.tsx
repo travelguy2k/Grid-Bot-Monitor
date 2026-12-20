@@ -53,11 +53,11 @@ export function DayRangeBar({ range, precision, mode = 'midnight', compact = fal
       </div>
       <div className={`relative w-full rounded-full bg-border-strong ${compact ? 'h-[5px]' : 'h-[6px]'}`}>
         <div
-          className="absolute inset-y-0 left-0 rounded-l-full bg-up/25"
+          className="absolute inset-y-0 left-0 rounded-l-full bg-down/25"
           style={{ width: `${band}%` }}
         />
         <div
-          className="absolute inset-y-0 right-0 rounded-r-full bg-down/25"
+          className="absolute inset-y-0 right-0 rounded-r-full bg-up/25"
           style={{ width: `${band}%` }}
         />
         <div className="bg-faint/50 absolute inset-y-0 left-1/2 w-[1px] -translate-x-1/2" />

@@ -77,12 +77,12 @@ export function rampColor(side: 'up' | 'down', t: number, base = 'var(--text-mut
   return `color-mix(in srgb, var(--${side}-vivid) ${pct}%, var(--${side}))`;
 }
 
-/** Grey at 50, greener toward 0 and redder toward 100, vivid near the ends. */
+/** Grey at 50, redder toward 0 (low) and greener toward 100 (high), vivid near the ends. */
 export function stochArcColor(k: number | null): string {
   if (k === null) return 'var(--text-faint)';
   const d = Math.max(-1, Math.min(1, (k - 50) / 50));
   if (Math.abs(d) < 0.02) return 'var(--text-muted)';
-  return rampColor(d > 0 ? 'down' : 'up', Math.abs(d));
+  return rampColor(d > 0 ? 'up' : 'down', Math.abs(d));
 }
 
 /** Within `level` of 0 or 100 (Settings, default 10; 0 = off) the Stoch RSI arc pulses with a glow. */
@@ -104,9 +104,9 @@ const zoneColor = (r: StochRsiReading | null | undefined) =>
   !r
     ? 'var(--text-faint)'
     : r.zone === 'overbought'
-      ? 'var(--down)'
+      ? 'var(--up)'
       : r.zone === 'oversold'
-        ? 'var(--up)'
+        ? 'var(--down)'
         : 'var(--text-muted)';
 
 /** Spring-animated value (slight overshoot); jumps without bounce under reduced motion. */
@@ -187,11 +187,11 @@ export function GridGauge(p: GridGaugeProps) {
     return () => clearTimeout(id);
   }, [fillTs]);
   const m = gaugeModel(p.grid, price, p.price15mAgo, p.prevPrice, p.velocityPct, p.thresholdPct, start);
-  // Needle colour: neutral at the centre, greener toward the buy level, redder toward the sell level.
+  // Needle colour: neutral at the centre, redder toward the low/buy level, greener toward the high/sell level.
   const leanPct = Math.round(Math.min(1, Math.abs(m.lean)) * 100);
-  const needleColor = rampColor(m.lean < 0 ? 'up' : 'down', leanPct / 100, 'var(--text)');
-  // Ring band: clear at the middle, fading in to vivid green / red toward the buy / sell line.
-  const bandColor = rampColor(m.lean < 0 ? 'up' : 'down', leanPct / 100, 'transparent');
+  const needleColor = rampColor(m.lean < 0 ? 'down' : 'up', leanPct / 100, 'var(--text)');
+  // Ring band: clear at the middle, fading in to vivid red / green toward the low / high line.
+  const bandColor = rampColor(m.lean < 0 ? 'down' : 'up', leanPct / 100, 'transparent');
   const span = m.windowEnd - m.windowStart;
   const ratioOf = (pr: number) => (gridCoordinate(p.grid, pr) - m.windowStart) / span;
   const angleOf = (r: number) => START + SWEEP * Math.min(1, Math.max(0, r));
@@ -207,9 +207,9 @@ export function GridGauge(p: GridGaugeProps) {
     const a = angleOf((t.index - m.windowStart) / span);
     const [x1, y1] = polar(cx, cy, R - (full ? 13 : 8), a);
     const [x2, y2] = polar(cx, cy, R + stroke / 2, a);
-    // Left end is the buy line (green), top centre the current line (no order), right end the sell line (red).
+    // Left end is the low/buy line (red), top centre the current line (no order), right end the high/sell line (green).
     const color =
-      t.index <= m.windowStart ? 'var(--up)' : t.index >= m.windowEnd ? 'var(--down)' : 'var(--text-muted)';
+      t.index <= m.windowStart ? 'var(--down)' : t.index >= m.windowEnd ? 'var(--up)' : 'var(--text-muted)';
     const flash = crossedRecently && Math.abs(t.price - p.crossed!.level) < 1e-9;
     const atEnd = Math.abs(a - START) < 1 || Math.abs(a - START - SWEEP) < 1;
     // Labels: outside the arc, or under the two ends where there's no room beside them.
@@ -589,8 +589,8 @@ export function GridGauge(p: GridGaugeProps) {
   const centreFill = showNext
     ? fill
       ? fill.side === 'BUY'
-        ? 'var(--up)'
-        : 'var(--down)'
+        ? 'var(--down)'
+        : 'var(--up)'
       : 'var(--text)'
     : 'var(--text)';
 

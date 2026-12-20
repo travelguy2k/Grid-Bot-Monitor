@@ -49,8 +49,8 @@ function StochMeters(p: { stoch: Partial<Record<Tf, StochRsiReading | null>>; on
           <div key={tf} className="flex h-[22px] items-center gap-2">
             <span className="num w-8 text-[11px] text-faint">{tf}</span>
             <div className="relative h-[6px] flex-1 rounded-full bg-border-strong">
-              <div className="absolute inset-y-0 left-0 w-[15%] rounded-l-full bg-up/25" />
-              <div className="absolute inset-y-0 right-0 w-[15%] rounded-r-full bg-down/25" />
+              <div className="absolute inset-y-0 left-0 w-[15%] rounded-l-full bg-down/25" />
+              <div className="absolute inset-y-0 right-0 w-[15%] rounded-r-full bg-up/25" />
               {k !== null && (
                 // Like the gauge arcs: a triangle pointing the way %K is moving (right = rising), a dot when flat.
                 <svg
@@ -133,7 +133,7 @@ export function PausedCounter(p: PausedCounterProps) {
   const up = v.crossed > 0;
   const down = v.crossed < 0;
   const n = Math.abs(v.crossed);
-  const color = up ? 'var(--down)' : down ? 'var(--up)' : 'var(--text-muted)';
+  const color = up ? 'var(--up)' : down ? 'var(--down)' : 'var(--text-muted)';
   const bars = bucket(up ? v.perCoin : down ? Array<number>(v.buysWaiting).fill(1) : []);
   const top = Math.max(1, ...bars);
   const usd = p.perGridUsd !== null && up ? v.gridsIfResumed * p.perGridUsd : null;

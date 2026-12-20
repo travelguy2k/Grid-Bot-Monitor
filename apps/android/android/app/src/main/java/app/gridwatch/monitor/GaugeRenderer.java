@@ -130,12 +130,12 @@ public final class GaugeRenderer {
         double current = lvl(b, geo, inv, centreLine);
         double sell = lvl(b, geo, inv, start + 2);
         double lean = ratio * 2 - 1;
-        int tint = lean < 0 ? mix(TEXT, UP, -lean) : mix(TEXT, DOWN, lean);
+        int tint = lean < 0 ? mix(TEXT, DOWN, -lean) : mix(TEXT, UP, lean);
         float angle = (float) (180 + 180 * ratio);
 
-        // Stretch pointer → nearer line: clear at the middle, fading in to vivid green / red at the ends.
+        // Stretch pointer → nearer line: clear at the middle, fading in to vivid red (low) / green (high) at the ends.
         double t = Math.abs(lean);
-        int band = t <= 0.7 ? (lean < 0 ? UP : DOWN) : mix(lean < 0 ? UP : DOWN, lean < 0 ? UP_VIVID : DOWN_VIVID, (t - 0.7) / 0.3);
+        int band = t <= 0.7 ? (lean < 0 ? DOWN : UP) : mix(lean < 0 ? DOWN : UP, lean < 0 ? DOWN_VIVID : UP_VIVID, (t - 0.7) / 0.3);
         arc.setColor(band);
         arc.setAlpha((int) Math.round(230 * Math.min(1, t / 0.7)));
         if (ratio >= 0.5) c.drawArc(oval, angle, 360 - angle, false, arc);
@@ -152,11 +152,11 @@ public final class GaugeRenderer {
         c.drawLine(cx + (float) (rIn * Math.cos(rad)), cy + (float) (rIn * Math.sin(rad)),
             cx + (float) (rOut * Math.cos(rad)), cy + (float) (rOut * Math.sin(rad)), ptr);
 
-        // End labels: buy (left, green) and sell (right, red).
+        // End labels: low/buy (left, red) and high/sell (right, green).
         text.setTextSize(10 * density);
-        text.setColor(UP);
-        c.drawText(fmtPrice(buy, b.precision), cx - r, cy + 14 * density, text);
         text.setColor(DOWN);
+        c.drawText(fmtPrice(buy, b.precision), cx - r, cy + 14 * density, text);
+        text.setColor(UP);
         c.drawText(fmtPrice(sell, b.precision), cx + r, cy + 14 * density, text);
         // Current grid line: a tick at the top, its price above it.
         Paint tick = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -217,8 +217,8 @@ public final class GaugeRenderer {
             color = MUTED;
         } else {
             double x = Math.abs(d);
-            int mid = d < 0 ? UP : DOWN;
-            int vivid = d < 0 ? UP_VIVID : DOWN_VIVID;
+            int mid = d < 0 ? DOWN : UP;
+            int vivid = d < 0 ? DOWN_VIVID : UP_VIVID;
             color = x <= 0.7 ? mix(MUTED, mid, x / 0.7) : mix(mid, vivid, (x - 0.7) / 0.3);
         }
         boolean extreme = pct <= 10.0 || pct >= 90.0;
@@ -255,11 +255,11 @@ public final class GaugeRenderer {
         p.setColor(TRACK);
         c.drawRoundRect(new RectF(barLeft, barY - r, barRight, barY + r), r, r, p);
 
-        // Extreme zone end tints (10% each side).
+        // Extreme zone end tints (10% each side: red low left, green high right).
         float zoneW = barW * 0.10f;
-        p.setColor(Color.argb(70, Color.red(UP), Color.green(UP), Color.blue(UP)));
-        c.drawRoundRect(new RectF(barLeft, barY - r, barLeft + zoneW, barY + r), r, r, p);
         p.setColor(Color.argb(70, Color.red(DOWN), Color.green(DOWN), Color.blue(DOWN)));
+        c.drawRoundRect(new RectF(barLeft, barY - r, barLeft + zoneW, barY + r), r, r, p);
+        p.setColor(Color.argb(70, Color.red(UP), Color.green(UP), Color.blue(UP)));
         c.drawRoundRect(new RectF(barRight - zoneW, barY - r, barRight, barY + r), r, r, p);
 
         // Active fill from midpoint to current price.

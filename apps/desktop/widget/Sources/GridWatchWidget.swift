@@ -197,7 +197,7 @@ struct PausedBox: View {
             Text("\(bot.name) PAUSED").font(.system(size: 10, weight: .bold)).foregroundStyle(warnColor)
             Text(n > 0 ? "↑\(n)" : n < 0 ? "↓\(-n)" : "0")
                 .font(.system(size: 30, weight: .bold).monospacedDigit())
-                .foregroundStyle(n > 0 ? downColor : n < 0 ? upColor : .primary)
+                .foregroundStyle(n > 0 ? upColor : n < 0 ? downColor : .primary)
             Text("GRID LINES CROSSED").font(.system(size: 8, weight: .medium)).foregroundStyle(.secondary)
             Text(n > 0 ? "Resume now ≈ \(min(n, 1000) * (min(n, 1000) + 1) / 2) grids" : n < 0 ? "\(-n) buys waiting" : "Within one grid")
                 .font(.system(size: 9)).foregroundStyle(.secondary)
@@ -271,7 +271,7 @@ struct DayRangeBar: View {
             let span = high - low
             let pct = span > 0 ? min(1.0, max(0.0, (px - low) / span)) : 0.5
             let extreme = pct <= 0.10 || pct >= 0.90
-            let tint = pct < 0.48 ? upColor : pct > 0.52 ? downColor : Color.secondary
+            let tint = pct < 0.48 ? downColor : pct > 0.52 ? upColor : Color.secondary
             VStack(spacing: 2) {
                 HStack {
                     Text("L \(fmtPrice(low, bot.precision))")

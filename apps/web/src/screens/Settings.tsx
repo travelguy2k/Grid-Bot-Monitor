@@ -130,7 +130,7 @@ export function Settings() {
           checked={s.gaugeStochArc}
           onChange={(gaugeStochArc) => set({ gaugeStochArc })}
           label="Stoch RSI arc inside the gauge"
-          hint="0 at the left end, 100 at the right. Greener toward 0, redder toward 100."
+          hint="0 at the left end, 100 at the right. Redder toward 0 (low), greener toward 100 (high)."
         />
         <Toggle
           checked={s.gaugeSpeedArc}

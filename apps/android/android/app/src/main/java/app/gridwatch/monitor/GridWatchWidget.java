@@ -139,7 +139,7 @@ public class GridWatchWidget extends AppWidgetProvider {
         v.setTextViewText(R.id.paused_title, name + " PAUSED");
         int n = sells > 0 ? sells : buys;
         v.setTextViewText(R.id.paused_count, sells > 0 ? "↑" + n : buys > 0 ? "↓" + n : "0");
-        v.setTextColor(R.id.paused_count, sells > 0 ? GaugeRenderer.DOWN : buys > 0 ? GaugeRenderer.UP : GaugeRenderer.TEXT);
+        v.setTextColor(R.id.paused_count, sells > 0 ? GaugeRenderer.UP : buys > 0 ? GaugeRenderer.DOWN : GaugeRenderer.TEXT);
         String hint;
         if (sells > 0) {
             long grids = (long) sells * (sells + 1) / 2;

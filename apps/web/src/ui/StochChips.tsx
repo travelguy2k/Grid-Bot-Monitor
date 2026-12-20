@@ -5,9 +5,9 @@ import { fmtDuration } from './format';
 const zoneStyle = (r: StochRsiReading | null) => {
   if (!r) return { color: 'var(--text-faint)', bg: 'var(--surface-2)' };
   if (r.zone === 'overbought')
-    return { color: 'var(--down)', bg: 'color-mix(in srgb, var(--down) 13%, transparent)' };
-  if (r.zone === 'oversold')
     return { color: 'var(--up)', bg: 'color-mix(in srgb, var(--up) 13%, transparent)' };
+  if (r.zone === 'oversold')
+    return { color: 'var(--down)', bg: 'color-mix(in srgb, var(--down) 13%, transparent)' };
   return { color: 'var(--text-muted)', bg: 'var(--surface-2)' };
 };
 

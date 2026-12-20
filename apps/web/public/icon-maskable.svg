@@ -6,14 +6,14 @@
       <stop offset="100%" stop-color="#040507"/>
     </radialGradient>
     <linearGradient id="buy" x1="25%" y1="90%" x2="55%" y2="10%">
-      <stop offset="0%" stop-color="#00FF8C"/>
-      <stop offset="55%" stop-color="#16C784"/>
-      <stop offset="100%" stop-color="#16C784" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#FF1A3C"/>
+      <stop offset="55%" stop-color="#EA3943"/>
+      <stop offset="100%" stop-color="#EA3943" stop-opacity="0"/>
     </linearGradient>
     <linearGradient id="sell" x1="75%" y1="90%" x2="55%" y2="15%">
-      <stop offset="0%" stop-color="#FF1A3C"/>
-      <stop offset="60%" stop-color="#EA3943"/>
-      <stop offset="100%" stop-color="#EA3943" stop-opacity="0.75"/>
+      <stop offset="0%" stop-color="#00FF8C"/>
+      <stop offset="60%" stop-color="#16C784"/>
+      <stop offset="100%" stop-color="#16C784" stop-opacity="0.75"/>
     </linearGradient>
     <linearGradient id="bar" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF"/>
