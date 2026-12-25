@@ -56,20 +56,40 @@ import { MockClock, MockPionex } from '@gridwatch/core/mock';
 import { webSigner, newId } from '../platform/crypto';
 import { db, kvGet, kvSet } from '../platform/db';
 import {
+  ackResumeOutcomes,
   backgroundDayStart,
-  forgetBackgroundKey,
+  batteryStatus,
+  claimResume,
   confirmIdentity,
   desktopLog,
   deviceWord,
+  finishResumeClaim,
+  forgetBackgroundKey,
+  isAndroid,
   isDesktop,
   isNative,
   loadSavedKey,
   nativeNotify,
   nativeTransport,
+  readResumeState,
   shareKeyWithBackground,
+  syncResumePlans,
   writeWidgetSnapshot,
   type WidgetSnapshot,
 } from '../platform/native';
+import {
+  applyNativeOutcomes,
+  buildNativeSyncPlans,
+  checkStochDuringGap,
+  effectivePlanLastWatchedAt,
+  isDeviceWatchedPlan,
+  isNativeWatcherHealthy,
+  nativePlanFor,
+  needsNativeResync,
+  shouldWebTickSkipPlan,
+  type NativePlanStatusOverlay,
+  type NativeResumeState,
+} from './nativeResume';
 import { relayTransport } from '../platform/transport';
 import { dataCheckText, recordingTransport } from './dataCheck';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
@@ -100,10 +120,16 @@ export interface PlanRuntime {
   note: string | null;
   /** Start of an unwatched gap (> WATCH_GAP_MS), held until gap candles and missed timers are evaluated. */
   gapSince?: number | null;
-  /** True while fetching gap candles to check whether a device-side price level crossed while unwatched. */
+  /** True while fetching gap candles to check whether price or Stoch RSI triggered while unwatched. */
   checkingGap?: boolean;
+  /** True when a freshly restored tracker needs a pre-gap baseline candle before replaying gap candles. */
+  gapNeedsBaseline?: boolean;
+  /** Timestamp up to which gap candles have already been verified. */
+  gapCheckedTo?: number | null;
   /** True if a device-side price level was crossed during an unwatched gap. */
   crossedWhileUnwatched?: boolean;
+  /** True if the Stoch RSI condition was met during an unwatched gap. */
+  stochWhileUnwatched?: boolean;
 }
 
 export interface ArmedPause {
@@ -204,12 +230,18 @@ export interface AppState {
   alertsSeenAt: number;
   /** Pauses and how each worked out (this device only). */
   pauseHistory: PauseEpisode[];
+  /** Android only: latest snapshot from the background resume watcher service. */
+  nativeResume: NativeResumeState | null;
+  /** Android only: whether battery optimization is set to Unrestricted (null elsewhere / unknown). */
+  batteryUnrestricted: boolean | null;
 }
 
 const initial: AppState = {
   changingKey: false,
   alertsSeenAt: Number(globalThis.localStorage?.getItem('gw.alertsSeenAt') ?? 0) || 0,
   pauseHistory: [],
+  nativeResume: null,
+  batteryUnrestricted: null,
   mode: 'none',
   phase: 'loading',
   bots: {},
@@ -264,6 +296,16 @@ export class Engine {
   private savedLastWatchedAt: number | null = null;
   private lastBotListAt = 0;
   private plansStore: Record<string, { plan: ResumePlan; pausedAt: number }> = {};
+  private plansLoaded = false;
+  private appliedNativeOutcomeIds: string[] = [];
+  private locallyFinishedPlanIds = new Set<string>();
+  private nativeHandledBots = new Map<string, number>();
+  private nativePlanOverlays = new Map<string, NativePlanStatusOverlay>();
+  private nativePollInFlight: Promise<void> | null = null;
+  private lastNativeResyncAt = 0;
+  private firingPlans = new Set<string>();
+  private gapCheckInFlight = new Set<string>();
+  private lastGapRetry = new Map<string, number>();
   private polling = false;
 
   // ------------------------------------------------------------------ lifecycle
@@ -273,6 +315,7 @@ export class Engine {
     const settings = { ...DEFAULT_SETTINGS, ...(saved ?? {}) };
     this.store.set({ settings });
     applyTheme(settings.theme);
+    void this.refreshBatteryStatus();
     const mode = await kvGet<'mock' | 'relay'>('mode');
     const profile = await kvGet<{ label: string }>('profile');
     // The phone app keeps the key in the Android Keystore: open straight to your bots.
@@ -304,7 +347,7 @@ export class Engine {
       isNative() ? nativeTransport() : relayTransport(this.store.get().settings.relayUrl),
     );
     await this.connect(transport, { key: apiKey, secret });
-    // Let the background check and home-screen widget read bots while the app is closed (read-only GETs).
+    // Save the key in native secure storage for the widget, background checks, and Android background resume plans.
     shareKeyWithBackground(apiKey, secret).catch(() => undefined);
   }
 
@@ -316,6 +359,12 @@ export class Engine {
     for (const s of this.sources) s.close();
     this.sources = [];
     this.sourceSymbols.clear();
+    this.plansLoaded = false;
+    this.nativePollInFlight = null;
+    this.lastNativeResyncAt = 0;
+    this.firingPlans.clear();
+    this.gapCheckInFlight.clear();
+    this.lastGapRetry.clear();
     this.client = null;
     this.controller = null;
   }
@@ -381,14 +430,24 @@ export class Engine {
       this.store.set({ bots: views, order });
       // Phone app: today's start figures from the background job, for days the app opens late.
       this.bgDayStart = await backgroundDayStart();
+      // Apply Android background resume outcomes BEFORE the first poll and restorePlans so resumed
+      // plans are removed first and never raise a duplicate state_changed alert.
+      if (isAndroid() && this.store.get().mode === 'relay') {
+        await this.pollNativeState();
+        void this.refreshBatteryStatus();
+      }
       await this.loadSymbols();
       await this.poll();
       await this.restorePlans();
+      this.lastWatchedAt = Date.now();
       this.startFeeds();
       this.timers.push(window.setInterval(() => void this.poll(), this.mock ? 4_000 : 10_000));
       this.timers.push(window.setInterval(() => this.tick(), 1_000));
       this.timers.push(window.setInterval(() => void this.persistMinute(), 60_000));
       this.timers.push(window.setInterval(() => void this.refreshCaps(), 6 * 3_600_000));
+      if (isAndroid() && this.store.get().mode === 'relay') {
+        this.timers.push(window.setInterval(() => void this.pollNativeState(), 5_000));
+      }
       // Not known yet (e.g. a network hiccup): check again soon rather than in 6 hours.
       this.timers.push(
         window.setInterval(() => {
@@ -424,6 +483,7 @@ export class Engine {
     const equityHistory = await d.getAll('equity', IDBKeyRange.lowerBound(since));
     this.plansStore = (await kvGet<typeof this.plansStore>('plans')) ?? {};
     this.savedLastWatchedAt = (await kvGet<number>('lastWatchedAt')) ?? null;
+    this.appliedNativeOutcomeIds = (await kvGet<string[]>('nativeOutcomeIds')) ?? [];
     const dd = await kvGet<Record<string, number>>('dedupe');
     if (dd) this.dedupe.import(dd);
     this.store.set({ audit, alerts, equityHistory, pauseHistory: [...this.pauseHistory.list] });
@@ -556,11 +616,24 @@ export class Engine {
     this.timers.push(window.setInterval(resync, 60_000));
     const onVis = () => {
       if (!visible()) return;
-      resync();
-      void poll();
+      if (isAndroid() && this.store.get().mode === 'relay') {
+        void this.onAndroidForeground().then(() => {
+          resync();
+          void poll();
+        });
+      } else {
+        resync();
+        void poll();
+      }
     };
     document.addEventListener('visibilitychange', onVis);
     this.cleanups.push(() => document.removeEventListener('visibilitychange', onVis));
+  }
+
+  private async onAndroidForeground(): Promise<void> {
+    await this.pollNativeState();
+    void this.refreshBatteryStatus();
+    void this.poll();
   }
 
   private spikeThresholds(sym: string) {
@@ -737,11 +810,11 @@ export class Engine {
         this.raise('stoch_rsi', sym, msg.title, msg.body, `${e.zone}|${e.timeframes.join('/')}`);
       }
     }
-    // Feed device-side Stoch RSI resume conditions.
+    // Feed device-side Stoch RSI resume conditions (wait until any post-gap replay finishes).
     const st = this.store.get();
     for (const id of st.order) {
       const v = st.bots[id]!;
-      if (v.detail.symbol !== sym || !v.plan?.stoch) continue;
+      if (v.detail.symbol !== sym || !v.plan?.stoch || v.plan.checkingGap) continue;
       for (const tf of STOCH_TFS) {
         const closedRead = readStochRsi(builders[tf].series, 'closed', cfg);
         const liveRead = readStochRsi(builders[tf].series, 'live', cfg);
@@ -767,45 +840,121 @@ export class Engine {
   }
 
   private handleWatchGap(now: number): void {
-    const gapFrom = this.lastWatchedAt;
-    if (now - gapFrom <= WATCH_GAP_MS) return;
     const s = this.store.get();
-    const toCheck = new Set<string>();
+    const androidRelay = isAndroid() && s.mode === 'relay';
+    const toCheck = new Map<string, number>();
     for (const id of s.order) {
       const v = s.bots[id]!;
       const rt = v.plan;
       if (!rt || rt.status !== 'watching' || v.detail.status !== 'paused') continue;
-      rt.gapSince = rt.gapSince != null ? Math.min(rt.gapSince, gapFrom) : gapFrom;
-      if (rt.plan.price && rt.plan.price.executor === 'device') {
-        rt.checkingGap = true;
-        toCheck.add(v.detail.symbol);
+      if (androidRelay && shouldWebTickSkipPlan(s.nativeResume, rt.plan.id, now)) continue;
+      const baseWatched = androidRelay
+        ? (effectivePlanLastWatchedAt(this.lastWatchedAt, s.nativeResume, rt.plan.id) ?? this.lastWatchedAt)
+        : this.lastWatchedAt;
+      const effWatched = Math.max(baseWatched, rt.gapCheckedTo ?? 0);
+      if (now - effWatched <= WATCH_GAP_MS) continue;
+      const alreadyChecking = !!rt.checkingGap;
+      rt.gapSince = rt.gapSince != null ? Math.min(rt.gapSince, baseWatched) : baseWatched;
+      const needsGapCandles = (!!rt.plan.price && rt.plan.price.executor === 'device') || !!rt.plan.stoch;
+      if (needsGapCandles) {
+        if (!alreadyChecking) {
+          rt.checkingGap = true;
+          const prevFrom = toCheck.get(v.detail.symbol);
+          toCheck.set(v.detail.symbol, prevFrom != null ? Math.min(prevFrom, rt.gapSince) : rt.gapSince);
+        }
+      } else {
+        rt.gapCheckedTo = now;
       }
       this.patchBot(id, { plan: { ...rt } });
     }
-    for (const sym of toCheck) void this.checkGapCandles(sym, gapFrom, now);
+    for (const [sym, from] of toCheck) void this.checkGapCandles(sym, from, now);
   }
 
   private async checkGapCandles(sym: string, gapFrom: number, gapTo: number): Promise<void> {
+    if (this.gapCheckInFlight.has(sym)) return;
     const client = this.client;
-    let candles = this.candles.get(sym)?.['1m']?.series ?? [];
-    if (client) {
-      try {
-        const mins = Math.min(500, Math.max(5, Math.ceil((gapTo - gapFrom) / 60_000) + 5));
-        candles = await client.klines(sym, '1m', mins);
-      } catch {
-        /* fall back to locally cached 1m candles */
+    if (!client) return;
+    const s0 = this.store.get();
+    let needPrice = false;
+    const needStochTfs = new Set<StochTf>();
+    for (const id of s0.order) {
+      const v = s0.bots[id]!;
+      const rt = v.plan;
+      if (v.detail.symbol !== sym || !rt || rt.status !== 'watching' || !rt.checkingGap) continue;
+      if (rt.plan.price && rt.plan.price.executor === 'device') needPrice = true;
+      if (rt.plan.stoch) {
+        for (const tf of rt.plan.stoch.timeframes) needStochTfs.add(tf);
       }
     }
-    const gapCandles = candles.filter((c) => c.openTime + 60_000 >= gapFrom && c.openTime <= gapTo);
-    const s = this.store.get();
-    for (const id of s.order) {
-      const v = s.bots[id]!;
-      const rt = v.plan;
-      if (v.detail.symbol !== sym || !rt || rt.status !== 'watching' || !rt.plan.price) continue;
-      const crossed = crossedDuringGap(rt.plan.price.up, rt.plan.price.down, gapCandles) !== null;
-      rt.checkingGap = false;
-      if (crossed) rt.crossedWhileUnwatched = true;
-      this.patchBot(id, { plan: { ...rt } });
+    if (!needPrice && needStochTfs.size === 0) return;
+
+    this.gapCheckInFlight.add(sym);
+    this.lastGapRetry.set(sym, Date.now());
+    try {
+      let priceCandles: Candle[] | null = null;
+      if (needPrice) {
+        try {
+          const mins = Math.min(500, Math.max(5, Math.ceil((gapTo - gapFrom) / 60_000) + 5));
+          priceCandles = await client.klines(sym, '1m', mins);
+        } catch {
+          priceCandles = null;
+        }
+      }
+
+      const stochCandles: Partial<Record<StochTf, Candle[]>> = {};
+      for (const tf of needStochTfs) {
+        try {
+          const needed = Math.min(500, Math.max(250, Math.ceil((gapTo - gapFrom) / TIMEFRAME_MS[tf]) + 200));
+          const k = await client.klines(sym, tf, needed);
+          stochCandles[tf] = k;
+          const builders = this.candles.get(sym);
+          if (builders) builders[tf] = new CandleBuilder(k, TIMEFRAME_MS[tf]);
+        } catch {
+          // Leave missing: plans needing this timeframe stay held until a retry succeeds.
+        }
+      }
+
+      const s = this.store.get();
+      const stochCfg = { ...s.settings.stoch, ...(s.settings.stochPerSymbol[sym] ?? {}) };
+      const levels = { overbought: s.settings.stoch.overbought, oversold: s.settings.stoch.oversold };
+
+      for (const id of s.order) {
+        const v = s.bots[id]!;
+        const rt = v.plan;
+        if (v.detail.symbol !== sym || !rt || rt.status !== 'watching' || !rt.checkingGap) continue;
+        const planNeedsPrice = !!rt.plan.price && rt.plan.price.executor === 'device';
+        const planStochTfs = rt.plan.stoch?.timeframes ?? [];
+        const priceReady = !planNeedsPrice || priceCandles !== null;
+        const stochReady = planStochTfs.every((tf) => stochCandles[tf] !== undefined);
+        if (!priceReady || !stochReady) continue;
+
+        const planGapFrom = rt.gapSince ?? gapFrom;
+        if (planNeedsPrice && rt.plan.price && priceCandles) {
+          const gap1m = priceCandles.filter((c) => c.openTime + 60_000 >= planGapFrom && c.openTime <= gapTo);
+          if (crossedDuringGap(rt.plan.price.up, rt.plan.price.down, gap1m) !== null) {
+            rt.crossedWhileUnwatched = true;
+          }
+        }
+        if (rt.plan.stoch && rt.stoch) {
+          const met = checkStochDuringGap(
+            rt.stoch,
+            rt.plan.stoch,
+            levels,
+            stochCandles,
+            stochCfg,
+            planGapFrom,
+            gapTo,
+            rt.gapNeedsBaseline ?? false,
+          );
+          if (met) rt.stochWhileUnwatched = true;
+        }
+        rt.checkingGap = false;
+        rt.gapNeedsBaseline = false;
+        rt.gapCheckedTo = gapTo;
+        this.patchBot(id, { plan: { ...rt } });
+      }
+    } finally {
+      this.gapCheckInFlight.delete(sym);
     }
   }
 
@@ -846,6 +995,9 @@ export class Engine {
     this.polling = true;
     const client = this.client;
     try {
+      if (isAndroid() && this.store.get().mode === 'relay') {
+        await this.pollNativeState();
+      }
       await this.syncBotList();
       const s = this.store.get();
       // 'unknown' still allows controls: every pause/resume runs Pionex's dry-run check first.
@@ -956,7 +1108,9 @@ export class Engine {
       ['running', 'paused', 'canceled'].includes(detail.status)
     ) {
       const plan = this.plansStore[id];
-      if (was === 'running' && prev.armedPause?.executor === 'pionex' && detail.status !== 'canceled') {
+      if (this.consumeNativeHandled(id, now)) {
+        // Already handled and notified by Android's background resume service.
+      } else if (was === 'running' && prev.armedPause?.executor === 'pionex' && detail.status !== 'canceled') {
         this.activity('pause', detail.symbol, 'Pionex pause trigger fired at the grid line');
         this.raise(
           'state_changed',
@@ -1069,6 +1223,26 @@ export class Engine {
       fundingRate: rate,
       nextFundingTime: nextFunding,
     });
+    // Sync right away when a poll shows a bot paused and Android lacks its watched plan.
+    if (
+      isAndroid() &&
+      this.plansLoaded &&
+      this.store.get().mode === 'relay' &&
+      detail.status === 'paused'
+    ) {
+      const stored = this.plansStore[id];
+      const rt = this.store.get().bots[id]?.plan;
+      if (
+        stored &&
+        isDeviceWatchedPlan(stored.plan) &&
+        (!rt || rt.status === 'watching') &&
+        !nativePlanFor(this.store.get().nativeResume, stored.plan.id) &&
+        (was !== 'paused' || now - this.lastNativeResyncAt >= 60_000)
+      ) {
+        this.lastNativeResyncAt = now;
+        void this.syncNative();
+      }
+    }
   }
 
   /** Pause history: opens an episode when a bot is paused, scores it when it resumes. */
@@ -1220,26 +1394,44 @@ export class Engine {
   // ------------------------------------------------------------------ 1 s tick: stoch, plans, staleness
 
   private tick(): void {
+    const now = Date.now();
+    this.handleWatchGap(now);
     for (const sym of this.symbols()) this.updateStoch(sym);
     if (this.store.get().lastUpdate > 0) this.computeEquity();
     const s = this.store.get();
-    const stale = s.lastUpdate > 0 && Date.now() - s.lastUpdate > 30_000;
+    const stale = s.lastUpdate > 0 && now - s.lastUpdate > 30_000;
     if (stale && s.connection === 'live') this.store.set({ connection: 'stale' });
-    if (s.toast && Date.now() > s.toast.until) this.store.set({ toast: null });
+    if (s.toast && now > s.toast.until) this.store.set({ toast: null });
     if (
       s.mode === 'relay' &&
       !isNative() &&
       s.settings.autoLockMinutes > 0 &&
-      Date.now() - lastInteraction > s.settings.autoLockMinutes * 60_000
+      now - lastInteraction > s.settings.autoLockMinutes * 60_000
     )
       this.lock();
+    const androidRelay = isAndroid() && s.mode === 'relay';
+    const retryGapSyms = new Map<string, number>();
     for (const id of s.order) {
       const v = s.bots[id]!;
       const rt = v.plan;
       if (!rt || rt.status !== 'watching' || v.detail.status !== 'paused') continue;
-      // Wait for gap-candle verification after sleep/disconnect before auto-resuming.
-      if (rt.checkingGap) continue;
-      const now = Date.now();
+      // On Android, while the phone service is healthy (or firing), it owns firing this plan.
+      if (androidRelay && shouldWebTickSkipPlan(s.nativeResume, rt.plan.id, now)) continue;
+      // Wait for gap-candle verification after sleep/disconnect before evaluating.
+      if (rt.checkingGap) {
+        if (
+          rt.gapSince != null &&
+          !this.gapCheckInFlight.has(v.detail.symbol) &&
+          now - (this.lastGapRetry.get(v.detail.symbol) ?? 0) >= 10_000
+        ) {
+          const prevFrom = retryGapSyms.get(v.detail.symbol);
+          retryGapSyms.set(
+            v.detail.symbol,
+            prevFrom != null ? Math.min(prevFrom, rt.gapSince) : rt.gapSince,
+          );
+        }
+        continue;
+      }
       const decision = evaluatePlan(rt.plan, {
         now,
         pausedAt: rt.pausedAt,
@@ -1247,8 +1439,14 @@ export class Engine {
         stochSatisfied: rt.stoch?.satisfied ?? false,
         lastWatchedAt: rt.gapSince ?? this.lastWatchedAt,
         crossedWhileUnwatched: rt.crossedWhileUnwatched ?? false,
+        stochWhileUnwatched: rt.stochWhileUnwatched ?? false,
       });
-      if (rt.gapSince != null && !rt.crossedWhileUnwatched && decision.action === 'wait') {
+      if (
+        rt.gapSince != null &&
+        !rt.crossedWhileUnwatched &&
+        !rt.stochWhileUnwatched &&
+        decision.action === 'wait'
+      ) {
         rt.gapSince = null;
       }
       if (decision.action === 'resume') void this.fireResume(id, decision.reason);
@@ -1277,38 +1475,79 @@ export class Engine {
         }
       }
     }
+    for (const [sym, from] of retryGapSyms) void this.checkGapCandles(sym, from, now);
   }
 
   private async fireResume(id: string, reason: string): Promise<void> {
     const v = this.store.get().bots[id];
     if (!v?.plan || !this.controller || v.detail.kind !== 'futures_grid') return;
-    v.plan.status = 'fired';
-    // Re-check: still paused and still allowed to control.
-    if (v.detail.status !== 'paused' || this.store.get().caps?.botControl === 'no') {
-      v.plan.status = 'failed';
-      v.plan.note = 'The bot is no longer paused, or this key lost control permission.';
-      this.patchBot(id, { plan: { ...v.plan } });
-      return;
-    }
-    this.patchBot(id, { pending: 'resuming' });
-    const r = await settle(this.controller.resume(v.detail, { reason }));
-    this.patchBot(id, { pending: null, lastError: r.ok ? null : r.message });
-    if (r.ok) {
-      const price = r.confirmedPrice?.toFixed(v.pricePrecision) ?? '';
-      this.raise(
-        'state_changed',
-        v.detail.symbol,
-        `${short(v.detail.symbol)} ${reason}, grid resumed`,
-        `Price ${price}.`,
-      );
-      this.activity('resume', v.detail.symbol, `Resumed: ${reason}`);
-      await this.clearPlan(id);
-      void this.poll();
-    } else {
-      this.raise('control_failed', v.detail.symbol, `${short(v.detail.symbol)} resume failed`, r.message);
-      v.plan.status = 'failed';
-      v.plan.note = r.message;
-      this.patchBot(id, { plan: { ...v.plan } });
+    const planId = v.plan.plan.id;
+    if (this.firingPlans.has(planId)) return;
+    this.firingPlans.add(planId);
+    try {
+      // Re-check: still paused and still allowed to control.
+      if (v.detail.status !== 'paused' || this.store.get().caps?.botControl === 'no') {
+        v.plan.status = 'failed';
+        v.plan.note = 'The bot is no longer paused, or this key lost control permission.';
+        this.patchBot(id, { plan: { ...v.plan } });
+        return;
+      }
+      let claimed = false;
+      if (isAndroid() && this.store.get().mode === 'relay' && isDeviceWatchedPlan(v.plan.plan)) {
+        let claim = await claimResume(planId);
+        if (claim.supported && claim.status === 'unknown') {
+          await this.syncNative(false);
+          claim = await claimResume(planId);
+        }
+        if (claim.supported && !claim.granted) {
+          if (claim.status === 'firing' || claim.status === 'finished') {
+            void this.pollNativeState();
+          } else {
+            const cur = this.store.get().bots[id];
+            const rt = cur?.plan;
+            if (rt && rt.plan.id === planId) {
+              rt.status = 'asking';
+              rt.note = `${reason} — could not confirm lock with the phone service (${claim.status}). Resume manually if needed.`;
+              this.raise(
+                'auto_resume_reminder',
+                cur.detail.symbol,
+                `${short(cur.detail.symbol)}: ${reason}`,
+                'Resume now?',
+              );
+              this.patchBot(id, { plan: { ...rt } });
+            }
+          }
+          return;
+        }
+        claimed = claim.supported && claim.granted;
+      }
+      v.plan.status = 'fired';
+      this.patchBot(id, { pending: 'resuming' });
+      const r = await settle(this.controller.resume(v.detail, { reason }));
+      if (claimed) {
+        if (r.ok) this.locallyFinishedPlanIds.add(planId);
+        await finishResumeClaim(planId, r.ok, r.ok ? reason : r.message);
+      }
+      this.patchBot(id, { pending: null, lastError: r.ok ? null : r.message });
+      if (r.ok) {
+        const price = r.confirmedPrice?.toFixed(v.pricePrecision) ?? '';
+        this.raise(
+          'state_changed',
+          v.detail.symbol,
+          `${short(v.detail.symbol)} ${reason}, grid resumed`,
+          `Price ${price}.`,
+        );
+        this.activity('resume', v.detail.symbol, `Resumed: ${reason}`);
+        await this.clearPlan(id);
+        void this.poll();
+      } else {
+        this.raise('control_failed', v.detail.symbol, `${short(v.detail.symbol)} resume failed`, r.message);
+        v.plan.status = 'failed';
+        v.plan.note = r.message;
+        this.patchBot(id, { plan: { ...v.plan } });
+      }
+    } finally {
+      this.firingPlans.delete(planId);
     }
   }
 
@@ -1396,7 +1635,7 @@ export class Engine {
     const ref = r.confirmedPrice ?? v.price ?? 0;
     this.patchBot(botId, {
       pending: null,
-      detail: r.detail ?? bot,
+      detail: r.detail ?? { ...bot, status: 'paused' },
       pausedAt: r.confirmedAt,
       pausePriceLocal: ref,
       pauseRecord:
@@ -1725,35 +1964,42 @@ export class Engine {
     return this.customPause(botId);
   }
 
-  /** Arm a resume plan. Plain price triggers go to Pionex; the rest is watched here. */
+  /** Arm a resume plan. Plain price triggers go to Pionex; the rest is watched on the device. */
   async setPlan(botId: string, plan: ResumePlan): Promise<{ ok: boolean; message: string }> {
     const v = this.store.get().bots[botId];
     if (!v || v.detail.kind !== 'futures_grid' || !this.controller)
       return { ok: false, message: 'Unknown bot' };
-    const executor = priceExecutorFor(plan);
-    if (plan.price) plan.price = { ...plan.price, executor };
-    if (plan.price && executor === 'pionex') {
+    // Every edit/arm gets a fresh id so it is never confused with a previously finished plan on Android.
+    const nextPlan: ResumePlan = {
+      ...plan,
+      id: newId(),
+      ...(plan.price ? { price: { ...plan.price } } : {}),
+    };
+    const executor = priceExecutorFor(nextPlan);
+    if (nextPlan.price) nextPlan.price = { ...nextPlan.price, executor };
+    if (nextPlan.price && executor === 'pionex') {
       const r = await settle(
         this.controller.resume(v.detail, {
-          triggerUp: plan.price.up,
-          triggerDown: plan.price.down,
+          triggerUp: nextPlan.price.up,
+          triggerDown: nextPlan.price.down,
           pricePrecision: v.pricePrecision,
         }),
       );
       if (!r.ok) {
         this.toast(r.message, 'down');
         // Fall back to watching on this device so the user's intent isn't lost.
-        plan.price = { ...plan.price, executor: 'device' };
+        nextPlan.price = { ...nextPlan.price, executor: 'device' };
       }
     } else if (v.detail.resumeTriggers?.up || v.detail.resumeTriggers?.down) {
       // Moving from a Pionex-side trigger to a device-side plan: clear Pionex's.
       await this.client?.cancelResumeTrigger(botId).catch(() => undefined);
     }
-    this.plansStore[botId] = { plan, pausedAt: plan.reference?.confirmedAt ?? Date.now() };
+    this.plansStore[botId] = { plan: nextPlan, pausedAt: nextPlan.reference?.confirmedAt ?? Date.now() };
     await kvSet('plans', this.plansStore);
-    this.patchBot(botId, { plan: this.runtimeFor(plan, this.plansStore[botId]!.pausedAt) });
+    this.patchBot(botId, { plan: this.runtimeFor(nextPlan, this.plansStore[botId]!.pausedAt) });
+    await this.syncNative();
     // A Pionex-side trigger was already logged by the controller when it was sent.
-    if (plan.price?.executor !== 'pionex' || plan.stoch || plan.timer)
+    if (nextPlan.price?.executor !== 'pionex' || nextPlan.stoch || nextPlan.timer)
       void this.addAudit({
         id: newId(),
         ts: Date.now(),
@@ -1762,13 +2008,13 @@ export class Engine {
         action: 'set_trigger',
         priceAtAction: v.price,
         detail: {
-          source: plan.source,
-          combine: plan.combine,
-          up: plan.price?.up ?? null,
-          down: plan.price?.down ?? null,
-          executor: plan.price?.executor ?? 'device',
-          stoch: plan.stoch ? `${plan.stoch.timeframes.join('/')} ${plan.stoch.condition.kind}` : null,
-          timer: plan.timer ? new Date(plan.timer.at).toISOString() : null,
+          source: nextPlan.source,
+          combine: nextPlan.combine,
+          up: nextPlan.price?.up ?? null,
+          down: nextPlan.price?.down ?? null,
+          executor: nextPlan.price?.executor ?? 'device',
+          stoch: nextPlan.stoch ? `${nextPlan.stoch.timeframes.join('/')} ${nextPlan.stoch.condition.kind}` : null,
+          timer: nextPlan.timer ? new Date(nextPlan.timer.at).toISOString() : null,
         },
         result: 'ok',
       });
@@ -1778,7 +2024,7 @@ export class Engine {
   private runtimeFor(plan: ResumePlan, pausedAt: number): PlanRuntime {
     const st = this.store.get().settings;
     const lv = { overbought: st.stoch.overbought, oversold: st.stoch.oversold };
-    const pionexOnly = plan.price?.executor === 'pionex' && !plan.stoch && !plan.timer;
+    const pionexOnly = !isDeviceWatchedPlan(plan);
     return {
       plan,
       pausedAt,
@@ -1794,33 +2040,63 @@ export class Engine {
 
   private async restorePlans(): Promise<void> {
     const now = Date.now();
-    const gapFrom =
-      this.savedLastWatchedAt !== null && now - this.savedLastWatchedAt > WATCH_GAP_MS
-        ? this.savedLastWatchedAt
-        : null;
-    const toCheck = new Set<string>();
+    const s = this.store.get();
+    const androidRelay = isAndroid() && s.mode === 'relay';
+    const toCheck = new Map<string, number>();
     for (const [id, p] of Object.entries(this.plansStore)) {
       const v = this.store.get().bots[id];
-      if (!v || v.detail.status !== 'paused') {
+      if (!v || v.detail.status === 'running' || v.detail.status === 'canceled') {
         delete this.plansStore[id];
         continue;
       }
       const rt = this.runtimeFor(p.plan, p.pausedAt);
-      // The app was closed: anything due while closed must ask, never resume late.
+      if (androidRelay) {
+        const ov = this.nativePlanOverlays.get(p.plan.id);
+        const np = nativePlanFor(s.nativeResume, p.plan.id);
+        if (ov) {
+          rt.status = ov.status;
+          rt.note = ov.note;
+        } else if (np?.status === 'asking') {
+          rt.status = 'asking';
+          rt.note = np.note ?? 'Resume now?';
+        } else if (np?.status === 'failed') {
+          rt.status = 'failed';
+          rt.note = np.note ?? 'Background resume failed';
+        } else if (np?.status === 'stopped') {
+          rt.status = 'fired';
+          rt.note = np.note ?? 'Maximum wait reached';
+        }
+      }
+      // The app was closed: anything due while unwatched must ask, never resume late.
       if (rt.status === 'watching') {
-        rt.note = 'Watching resumed when the app opened.';
-        if (gapFrom !== null) {
-          rt.gapSince = gapFrom;
-          if (rt.plan.price && rt.plan.price.executor === 'device') {
-            rt.checkingGap = true;
-            toCheck.add(v.detail.symbol);
+        const effLastWatched = androidRelay
+          ? effectivePlanLastWatchedAt(this.savedLastWatchedAt, s.nativeResume, p.plan.id)
+          : this.savedLastWatchedAt;
+        const nativeHealthy = androidRelay && isNativeWatcherHealthy(s.nativeResume, p.plan.id, now);
+        if (!nativeHealthy) {
+          rt.note = 'Watching resumed when the app opened.';
+          if (effLastWatched !== null && now - effLastWatched > WATCH_GAP_MS) {
+            rt.gapSince = effLastWatched;
+            if ((rt.plan.price && rt.plan.price.executor === 'device') || rt.plan.stoch) {
+              rt.checkingGap = true;
+              rt.gapNeedsBaseline = true;
+              const prevFrom = toCheck.get(v.detail.symbol);
+              toCheck.set(
+                v.detail.symbol,
+                prevFrom != null ? Math.min(prevFrom, effLastWatched) : effLastWatched,
+              );
+            } else {
+              rt.gapCheckedTo = now;
+            }
           }
         }
       }
       this.patchBot(id, { plan: rt, pausedAt: p.pausedAt });
     }
-    for (const sym of toCheck) void this.checkGapCandles(sym, gapFrom!, now);
+    for (const [sym, from] of toCheck) void this.checkGapCandles(sym, from, now);
     await kvSet('plans', this.plansStore);
+    this.plansLoaded = true;
+    await this.syncNative();
   }
 
   /** Restore saved resume plans from an encrypted backup. */
@@ -1848,6 +2124,7 @@ export class Engine {
     delete this.plansStore[botId];
     await kvSet('plans', this.plansStore);
     this.patchBot(botId, { plan: null });
+    await this.syncNative();
   }
 
   /** A pause or resume Pionex accepted proves the key has Bot trading. */
@@ -1867,9 +2144,29 @@ export class Engine {
     const v = this.store.get().bots[botId];
     if (!this.controlReady(botId, 'resume')) return false;
     if (!v || v.detail.kind !== 'futures_grid' || !this.controller) return false;
+    const planEntry = v.plan?.plan ?? this.plansStore[botId]?.plan ?? null;
+    let claimedPlanId: string | null = null;
+    if (
+      planEntry &&
+      isAndroid() &&
+      this.store.get().mode === 'relay' &&
+      isDeviceWatchedPlan(planEntry)
+    ) {
+      const claim = await claimResume(planEntry.id);
+      if (claim.supported && claim.status === 'firing') {
+        this.toast(`${short(v.detail.symbol)} is already being resumed.`, 'warn');
+        void this.pollNativeState();
+        return false;
+      }
+      if (claim.supported && claim.granted) claimedPlanId = planEntry.id;
+    }
     desktopLog(`resume ${v.detail.symbol} start`);
     this.patchBot(botId, { pending: 'resuming', lastError: null });
     const r = await settle(this.controller.resume(v.detail, { reason: 'manual' }));
+    if (claimedPlanId) {
+      if (r.ok) this.locallyFinishedPlanIds.add(claimedPlanId);
+      await finishResumeClaim(claimedPlanId, r.ok, r.ok ? 'manual' : r.message);
+    }
     desktopLog(`resume ${v.detail.symbol} ${r.ok ? 'ok' : `failed: ${r.message}`}`);
     if (!r.ok) this.controlRefused(r);
     this.patchBot(botId, {
@@ -1999,9 +2296,150 @@ export class Engine {
 
   async signOut(): Promise<void> {
     this.stop();
+    this.plansStore = {};
+    this.nativePlanOverlays.clear();
+    this.nativeHandledBots.clear();
+    this.locallyFinishedPlanIds.clear();
+    await syncResumePlans([]).catch(() => undefined);
     await forgetBackgroundKey().catch(() => undefined);
     await kvSet('mode', null);
     this.store.set({ ...initial, settings: this.store.get().settings, phase: 'onboarding' });
+  }
+
+  // ------------------------------------------------------------------ Android background resume sync
+
+  /** Android only: sends the full set of device-watched plans once saved plans have been loaded. */
+  private async syncNative(pollAfter = true): Promise<void> {
+    if (!isAndroid() || !this.plansLoaded || this.store.get().mode !== 'relay') return;
+    const s = this.store.get();
+    const payload = buildNativeSyncPlans(this.plansStore, s.bots, s.settings, short);
+    const ok = await syncResumePlans(payload);
+    if (ok) {
+      if (payload.length > 0) this.lastNativeResyncAt = Date.now();
+      if (pollAfter) void this.pollNativeState();
+    }
+  }
+
+  /** Android only: reads native watcher status and applies any outcomes once before acking. */
+  private pollNativeState(): Promise<void> {
+    if (!isAndroid() || this.store.get().mode !== 'relay') return Promise.resolve();
+    if (this.nativePollInFlight) return this.nativePollInFlight;
+    this.nativePollInFlight = this.doPollNativeState().finally(() => {
+      this.nativePollInFlight = null;
+    });
+    return this.nativePollInFlight;
+  }
+
+  private async doPollNativeState(): Promise<void> {
+    const state = await readResumeState();
+    if (!state) return;
+    const now = Date.now();
+    this.store.set({ nativeResume: state });
+
+    const res = applyNativeOutcomes({
+      outcomes: state.outcomes,
+      plansStore: this.plansStore,
+      appliedOutcomeIds: this.appliedNativeOutcomeIds,
+      locallyFinishedPlanIds: this.locallyFinishedPlanIds,
+      now,
+      makeId: newId,
+    });
+
+    if (res.plansChanged) this.plansStore = res.nextPlansStore;
+    this.appliedNativeOutcomeIds = res.nextAppliedIds;
+
+    for (const botId of res.finishedBotIds) this.nativeHandledBots.set(botId, now);
+    for (const act of res.activities) this.activity(act.kind, act.symbol, act.text);
+    for (const audit of res.audits) await this.addAudit(audit);
+
+    const curBefore = this.store.get();
+    for (const planId of res.removedPlanIds) {
+      this.nativePlanOverlays.delete(planId);
+      for (const id of curBefore.order) {
+        if (curBefore.bots[id]?.plan?.plan.id === planId) {
+          this.patchBot(id, { plan: null });
+        }
+      }
+    }
+    for (const ov of res.planOverlays) {
+      this.nativePlanOverlays.set(ov.planId, ov);
+      const v = this.store.get().bots[ov.botId];
+      if (v?.plan && v.plan.plan.id === ov.planId) {
+        this.patchBot(ov.botId, { plan: { ...v.plan, status: ov.status, note: ov.note } });
+      }
+    }
+
+    // Persist local state before acknowledging outcomes so a crash before ack stays idempotent.
+    if (res.plansChanged) await kvSet('plans', this.plansStore);
+    if (res.ackIds.length > 0) {
+      await kvSet('nativeOutcomeIds', this.appliedNativeOutcomeIds);
+      await ackResumeOutcomes(res.ackIds);
+    }
+
+    // Mirror current native plan status and clear stale local gaps when native is healthy.
+    const cur = this.store.get();
+    for (const np of state.plans) {
+      const v = cur.bots[np.botId];
+      if (!v?.plan || v.plan.plan.id !== np.planId) continue;
+      const rt = v.plan;
+      if (rt.status === 'watching') {
+        if (np.status === 'asking') {
+          this.patchBot(np.botId, { plan: { ...rt, status: 'asking', note: np.note ?? 'Resume now?' } });
+        } else if (np.status === 'failed') {
+          this.patchBot(np.botId, {
+            plan: { ...rt, status: 'failed', note: np.note ?? 'Background resume failed' },
+          });
+        } else if (np.status === 'stopped') {
+          this.patchBot(np.botId, {
+            plan: { ...rt, status: 'fired', note: np.note ?? 'Maximum wait reached' },
+          });
+        } else if (isNativeWatcherHealthy(state, np.planId, now) && (rt.gapSince != null || rt.checkingGap)) {
+          this.patchBot(np.botId, {
+            plan: {
+              ...rt,
+              gapSince: null,
+              checkingGap: false,
+              gapNeedsBaseline: false,
+              crossedWhileUnwatched: false,
+              stochWhileUnwatched: false,
+            },
+          });
+        }
+      }
+    }
+
+    if (res.finishedBotIds.length > 0 && this.store.get().lastUpdate > 0 && !this.polling) {
+      void this.poll();
+    }
+
+    // Re-sync at most once a minute if the phone service stopped or is missing an actively watched plan.
+    if (this.plansLoaded && now - this.lastNativeResyncAt >= 60_000) {
+      const latest = this.store.get();
+      const watching = buildNativeSyncPlans(this.plansStore, latest.bots, latest.settings, short).filter(
+        (p) => {
+          const st = latest.bots[p.botId]?.plan?.status;
+          return st === undefined || st === 'watching';
+        },
+      );
+      if (needsNativeResync(state, watching)) {
+        this.lastNativeResyncAt = now;
+        void this.syncNative(false);
+      }
+    }
+  }
+
+  /** Android only: refreshes whether battery optimization is set to Unrestricted. */
+  async refreshBatteryStatus(): Promise<void> {
+    if (!isAndroid()) return;
+    const res = await batteryStatus();
+    if (res.supported) this.store.set({ batteryUnrestricted: res.unrestricted });
+  }
+
+  private consumeNativeHandled(botId: string, now: number): boolean {
+    const ts = this.nativeHandledBots.get(botId);
+    if (ts === undefined) return false;
+    this.nativeHandledBots.delete(botId);
+    return now - ts < 120_000;
   }
 
   // ------------------------------------------------------------------ demo controls (mock only)
@@ -2032,6 +2470,9 @@ export class Engine {
         this.patchBots((v) => (v.detail.symbol === sym ? { dayRange } : {}));
       }
       this.maybeWriteWidget(true);
+    }
+    if (patch.stoch || patch.stochPerSymbol) {
+      void this.syncNative();
     }
   }
 

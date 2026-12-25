@@ -12,6 +12,7 @@ import {
   type ResumePlan,
 } from '@gridwatch/core';
 import { engine, short, type BotView, type StochTf } from '../engine/engine';
+import { useStore } from '../engine/store';
 import {
   defaultStochUiState,
   normalizeStochUiState,
@@ -22,6 +23,8 @@ import {
   type StochCondMode,
   type StochUiState,
 } from '../engine/triggerProfiles';
+import { isAndroid } from '../platform/native';
+import { BatteryUnrestrictedCard } from '../ui/BatteryCard';
 import { pionexTriggerText } from '../ui/botStats';
 import { fmtPrice, fmtSigned } from '../ui/format';
 import { TipHeading } from '../ui/InfoTip';
@@ -230,6 +233,8 @@ export function usePlanEditor(
   options: PlanEditorOptions = {},
 ) {
   const settings = engine.store.get().settings;
+  const mode = useStore(engine.store, (s) => s.mode);
+  const batteryUnrestricted = useStore(engine.store, (s) => s.batteryUnrestricted);
   const seed = options.initialConfig ?? configFromPlan(initial);
 
   const [kinds, setKinds] = useState<Set<ResumeKind>>(() => {
@@ -409,12 +414,17 @@ export function usePlanEditor(
         : `in ${tLabel}`;
     }
     const exec = priceExecutorFor(draft);
+    const androidBg = isAndroid() && mode === 'relay';
     const where =
       exec === 'pionex' && !draft.stoch && !draft.timer
         ? 'Pionex watches it, even with the app closed.'
         : exec === 'pionex'
-          ? 'Pionex watches the price level; the rest is watched on this device while the app is open.'
-          : 'Watched on this device while the app is open.';
+          ? androidBg
+            ? 'Pionex watches the price level; your phone watches the rest in the background.'
+            : 'Pionex watches the price level; the rest is watched on this device while the app is open.'
+          : androidBg
+            ? 'Watched by your phone in the background.'
+            : 'Watched on this device while the app is open.';
     summary = `Resume when ${summary}.${askFirst ? ' Asks you first.' : ''} ${where}`;
     return {
       draft,
@@ -431,6 +441,7 @@ export function usePlanEditor(
     timerMs,
     timerMode,
     askFirst,
+    mode,
     v.price,
     v.pausePriceLocal,
     v.move5m,
@@ -997,6 +1008,12 @@ export function usePlanEditor(
             {pionexTriggerText(v, result.draft.price.up, result.draft.price.down)}
           </p>
         )}
+      {isAndroid() &&
+        mode === 'relay' &&
+        !result.error &&
+        result.draft &&
+        !(priceExecutorFor(result.draft) === 'pionex' && !result.draft.stoch && !result.draft.timer) &&
+        batteryUnrestricted === false && <BatteryUnrestrictedCard />}
     </div>
   );
   return { ui, result, config, makeDefault, setMakeDefault, loadConfig };
