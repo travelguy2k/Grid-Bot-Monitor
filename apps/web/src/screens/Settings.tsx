@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { APP_NAME } from '@gridwatch/core';
 import { engine } from '../engine/engine';
+import { isDeviceWatchedPlan, isNativeWatcherHealthy } from '../engine/nativeResume';
 import type { Settings as S } from '../engine/settings';
 import { useStore } from '../engine/store';
 import { exportBackup, importBackup } from '../engine/vault';
@@ -9,22 +10,51 @@ import {
   appVersion,
   deviceWord,
   forgetBackgroundKey,
+  isAndroid,
   isDesktop,
   isNative,
+  openBatterySettings,
   readDesktopLog,
 } from '../platform/native';
+import { BatteryUnrestrictedCard } from '../ui/BatteryCard';
 import { Button, Card, Label, Segmented, Toggle } from '../ui/primitives';
+import { useNow } from '../ui/useNow';
 import { WidgetMockups } from '../widgets/WidgetMockups';
 
 export function Settings() {
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
     void appVersion().then(setVersion);
+    if (!isAndroid()) return;
+    void engine.refreshBatteryStatus();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void engine.refreshBatteryStatus();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
   const s = useStore(engine.store, (x) => x.settings);
   const mode = useStore(engine.store, (x) => x.mode);
   const label = useStore(engine.store, (x) => x.profileLabel);
   const caps = useStore(engine.store, (x) => x.caps);
+  const bots = useStore(engine.store, (x) => x.bots);
+  const order = useStore(engine.store, (x) => x.order);
+  const nativeResume = useStore(engine.store, (x) => x.nativeResume);
+  const batteryUnrestricted = useStore(engine.store, (x) => x.batteryUnrestricted);
+  const now = useNow(10_000);
+  const deviceWatchedBots = order
+    .map((id) => bots[id])
+    .filter(
+      (v): v is NonNullable<typeof v> =>
+        !!v &&
+        v.detail.status === 'paused' &&
+        !!v.plan &&
+        v.plan.status === 'watching' &&
+        isDeviceWatchedPlan(v.plan.plan),
+    );
+  const bgWatchingCount = deviceWatchedBots.filter((v) =>
+    isNativeWatcherHealthy(nativeResume, v.plan!.plan.id, now),
+  ).length;
   const set = (p: Partial<S>) => void engine.updateSettings(p);
   const [pass, setPass] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
@@ -286,6 +316,46 @@ export function Settings() {
           pause default. Tap <b>Custom</b> or <b>Next line</b> on any bot card to edit them.
         </p>
       </Card>
+
+      {isAndroid() && (
+        <Card className="p-4" data-testid="background-resume-settings">
+          <Label>Background resume</Label>
+          {mode === 'relay' && deviceWatchedBots.length > 0 ? (
+            <p
+              className={`mt-1 text-[13px] ${bgWatchingCount > 0 ? 'text-up' : 'text-warn'}`}
+              data-testid="settings-bg-status"
+            >
+              {bgWatchingCount > 0
+                ? `Watching ${bgWatchingCount} ${bgWatchingCount === 1 ? 'bot' : 'bots'} in the background.`
+                : 'Not watching in the background right now.'}
+            </p>
+          ) : (
+            <p className="mt-1 text-[12px] text-muted">
+              Device-side resume plans (Stoch RSI, timer, anti-wick, ask first) are watched in the background
+              while your phone sleeps.
+            </p>
+          )}
+          {batteryUnrestricted === false ? (
+            <BatteryUnrestrictedCard className="mt-3" />
+          ) : (
+            <>
+              {batteryUnrestricted === true && (
+                <p className="mt-2 text-[12px] text-up">
+                  Battery is set to Unrestricted so GridPilot can resume while your phone sleeps.
+                </p>
+              )}
+              <Button
+                tone="ghost"
+                className="mt-2 w-full"
+                onClick={() => void openBatterySettings()}
+                data-testid="open-battery-settings"
+              >
+                Battery settings
+              </Button>
+            </>
+          )}
+        </Card>
+      )}
 
       <Card className="p-4">
         <Label>Stats</Label>

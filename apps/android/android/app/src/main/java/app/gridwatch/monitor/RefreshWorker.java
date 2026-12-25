@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Background check (about every 15 minutes, Android's minimum): reads bots and prices with
- * read-only GETs, updates the widget snapshot, and redraws the widgets. It never pauses or resumes.
+ * read-only GETs, updates the widget snapshot, redraws the widgets, and nudges ResumeWatchService
+ * as a watchdog if active resume plans exist. RefreshWorker itself never pauses or resumes.
  */
 public class RefreshWorker extends Worker {
 
@@ -53,6 +54,12 @@ public class RefreshWorker extends Worker {
     @Override
     public Result doWork() {
         Context ctx = getApplicationContext();
+        // Watchdog: restart the foreground resume watcher if active plans exist.
+        try {
+            ResumeWatchService.ensureRunning(ctx);
+        } catch (Exception ignored) {
+            // Never prevent the widget refresh from running.
+        }
         String[] creds = KeyVault.load(ctx);
         if (creds == null) {
             GridWatchWidget.updateAll(ctx);

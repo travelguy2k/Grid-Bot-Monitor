@@ -1,0 +1,1875 @@
+{
+  "evaluatePlan": [
+    {
+      "name": "price_only waits when price not satisfied",
+      "plan": {
+        "id": "p1",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "price_only resumes when price satisfied",
+      "plan": {
+        "id": "p2",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": false,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "price level reached" }
+    },
+    {
+      "name": "stoch_only waits when stoch not satisfied even if price satisfied",
+      "plan": {
+        "id": "p3",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_only",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": false,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "stoch_only resumes when stoch satisfied",
+      "plan": {
+        "id": "p4",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_only",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": true,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "Stoch RSI condition met" }
+    },
+    {
+      "name": "stoch_or_price resumes on stoch alone",
+      "plan": {
+        "id": "p5",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_or_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": true,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "Stoch RSI condition met" }
+    },
+    {
+      "name": "stoch_or_price resumes on price alone",
+      "plan": {
+        "id": "p6",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_or_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": false,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "price level reached" }
+    },
+    {
+      "name": "stoch_or_price prefers price reason when both satisfied",
+      "plan": {
+        "id": "p7",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_or_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": true,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "price level reached" }
+    },
+    {
+      "name": "stoch_and_price waits when only price satisfied",
+      "plan": {
+        "id": "p8",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_and_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": false,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "stoch_and_price waits when only stoch satisfied",
+      "plan": {
+        "id": "p9",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_and_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": true,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "stoch_and_price resumes when both satisfied",
+      "plan": {
+        "id": "p10",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_and_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": true,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "price level reached and Stoch RSI condition met" }
+    },
+    {
+      "name": "pionex-executed price ORed with stoch waits when stoch not satisfied",
+      "plan": {
+        "id": "p11",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "pionex", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_or_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "pionex-executed price ORed with stoch resumes on stoch",
+      "plan": {
+        "id": "p12",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "pionex", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_or_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": true,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "Stoch RSI condition met" }
+    },
+    {
+      "name": "timer whichever_first waits before timer.at when condition not met",
+      "plan": {
+        "id": "p13",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "timer": { "at": 60000, "mode": "whichever_first" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 59999,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 59999,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "timer whichever_first resumes at exact timer.at",
+      "plan": {
+        "id": "p14",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "timer": { "at": 60000, "mode": "whichever_first" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 60000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 60000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "timer ended" }
+    },
+    {
+      "name": "timer whichever_first resumes early when condition met before timer.at",
+      "plan": {
+        "id": "p15",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "timer": { "at": 60000, "mode": "whichever_first" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 30000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": false,
+        "lastWatchedAt": 30000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "price level reached" }
+    },
+    {
+      "name": "timer only_after blocks condition before timer.at",
+      "plan": {
+        "id": "p16",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "timer": { "at": 60000, "mode": "only_after" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 59999,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": false,
+        "lastWatchedAt": 59999,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "timer only_after allows condition at exact timer.at",
+      "plan": {
+        "id": "p17",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "timer": { "at": 60000, "mode": "only_after" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 60000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": false,
+        "lastWatchedAt": 60000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "price level reached" }
+    },
+    {
+      "name": "timer only_after waits at timer.at when condition not met",
+      "plan": {
+        "id": "p18",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "timer": { "at": 60000, "mode": "only_after" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 60000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 60000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "timer alone waits before timer.at",
+      "plan": {
+        "id": "p19",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "combine": "price_only",
+        "timer": { "at": 60000, "mode": "whichever_first" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 59999,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 59999,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "timer alone resumes at timer.at (whichever_first)",
+      "plan": {
+        "id": "p20",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "combine": "price_only",
+        "timer": { "at": 60000, "mode": "whichever_first" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 60000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 60000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "timer ended" }
+    },
+    {
+      "name": "timer alone resumes at timer.at even with mode only_after",
+      "plan": {
+        "id": "p21",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "combine": "price_only",
+        "timer": { "at": 60000, "mode": "only_after" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 60000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 60000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "timer ended" }
+    },
+    {
+      "name": "minPauseMs boundary: 1 ms before blocks stoch",
+      "plan": {
+        "id": "p22",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_only",
+        "minPauseMs": 120000,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 120999,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": true,
+        "lastWatchedAt": 120999,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "minPauseMs boundary: exact minPauseMs allows stoch",
+      "plan": {
+        "id": "p23",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_only",
+        "minPauseMs": 120000,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 121000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": true,
+        "lastWatchedAt": 121000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "Stoch RSI condition met" }
+    },
+    {
+      "name": "minPauseMs does not block price in stoch_or_price",
+      "plan": {
+        "id": "p24",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_or_price",
+        "minPauseMs": 120000,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 1000,
+        "priceSatisfied": true,
+        "stochSatisfied": true,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "price level reached" }
+    },
+    {
+      "name": "askFirst turns price resume into ask",
+      "plan": {
+        "id": "p25",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "askFirst": true,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": false,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "ask", "reason": "price level reached" }
+    },
+    {
+      "name": "askFirst turns stoch resume into ask",
+      "plan": {
+        "id": "p26",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_only",
+        "minPauseMs": 0,
+        "askFirst": true,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 10000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": true,
+        "lastWatchedAt": 10000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "ask", "reason": "Stoch RSI condition met" }
+    },
+    {
+      "name": "maxWait waits 1 ms before ms",
+      "plan": {
+        "id": "p27",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "resume" },
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 600999,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 600999,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "maxWait outcome notify at exact ms",
+      "plan": {
+        "id": "p28",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "notify" },
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 601000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 601000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "max_wait", "outcome": "notify" }
+    },
+    {
+      "name": "maxWait outcome stay_paused at exact ms",
+      "plan": {
+        "id": "p29",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "stay_paused" },
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 601000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 601000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "max_wait", "outcome": "stay_paused" }
+    },
+    {
+      "name": "maxWait outcome resume without gap or askFirst",
+      "plan": {
+        "id": "p30",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "resume" },
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 601000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 601000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "max_wait", "outcome": "resume" }
+    },
+    {
+      "name": "maxWait outcome resume with askFirst returns ask",
+      "plan": {
+        "id": "p31",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "resume" },
+        "askFirst": true,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 601000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 601000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "ask", "reason": "maximum wait reached" }
+    },
+    {
+      "name": "maxWait outcome notify ignores askFirst",
+      "plan": {
+        "id": "p32",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "notify" },
+        "askFirst": true,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 601000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 601000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "max_wait", "outcome": "notify" }
+    },
+    {
+      "name": "maxWait outcome stay_paused ignores askFirst",
+      "plan": {
+        "id": "p33",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "stay_paused" },
+        "askFirst": true,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 601000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 601000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "max_wait", "outcome": "stay_paused" }
+    },
+    {
+      "name": "maxWait outcome resume passed during gap returns notify_missed",
+      "plan": {
+        "id": "p34",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "resume" },
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 700000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 500000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": {
+        "action": "notify_missed",
+        "reason": "maximum wait passed while this device was not watching"
+      }
+    },
+    {
+      "name": "maxWait outcome resume passed during gap with askFirst returns notify_missed",
+      "plan": {
+        "id": "p35",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "resume" },
+        "askFirst": true,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 700000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 500000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": {
+        "action": "notify_missed",
+        "reason": "maximum wait passed while this device was not watching"
+      }
+    },
+    {
+      "name": "maxWait outcome resume already due before gap is not missed",
+      "plan": {
+        "id": "p36",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "resume" },
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 700000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 601000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "max_wait", "outcome": "resume" }
+    },
+    {
+      "name": "maxWait outcome notify during gap stays max_wait notify",
+      "plan": {
+        "id": "p37",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "maxWait": { "ms": 600000, "outcome": "notify" },
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 700000,
+        "pausedAt": 1000,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 500000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "max_wait", "outcome": "notify" }
+    },
+    {
+      "name": "gap boundary: exactly 90000 ms is not a gap (timer resumes)",
+      "plan": {
+        "id": "p38",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "combine": "price_only",
+        "timer": { "at": 150000, "mode": "whichever_first" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 190000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "timer ended" }
+    },
+    {
+      "name": "gap boundary: 90001 ms is a gap (missed timer)",
+      "plan": {
+        "id": "p39",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "combine": "price_only",
+        "timer": { "at": 150000, "mode": "whichever_first" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 190001,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "notify_missed", "reason": "timer ended" }
+    },
+    {
+      "name": "timer due at lastWatchedAt is not missed during gap",
+      "plan": {
+        "id": "p40",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "combine": "price_only",
+        "timer": { "at": 100000, "mode": "whichever_first" },
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 200000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": false
+      },
+      "expected": { "action": "resume", "reason": "timer ended" }
+    },
+    {
+      "name": "gap boundary: exactly 90000 ms ignores unwatched flags",
+      "plan": {
+        "id": "p41",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_or_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 190000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": true,
+        "stochWhileUnwatched": true
+      },
+      "expected": { "action": "wait" }
+    },
+    {
+      "name": "missed price during gap when firing returns notify_missed with trigger reason",
+      "plan": {
+        "id": "p42",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 200000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": false,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": true
+      },
+      "expected": { "action": "notify_missed", "reason": "price level reached" }
+    },
+    {
+      "name": "missed price during gap when not firing returns notify_missed",
+      "plan": {
+        "id": "p43",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "combine": "price_only",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 190001,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": true
+      },
+      "expected": {
+        "action": "notify_missed",
+        "reason": "price level was crossed while this device was not watching"
+      }
+    },
+    {
+      "name": "missed stoch during gap when firing returns notify_missed",
+      "plan": {
+        "id": "p44",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": null,
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_only",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 200000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": true,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": false,
+        "stochWhileUnwatched": true
+      },
+      "expected": {
+        "action": "notify_missed",
+        "reason": "Stoch RSI condition was met while this device was not watching"
+      }
+    },
+    {
+      "name": "missed stoch during gap when not firing returns notify_missed",
+      "plan": {
+        "id": "p45",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_and_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 190001,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": true,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": false,
+        "stochWhileUnwatched": true
+      },
+      "expected": {
+        "action": "notify_missed",
+        "reason": "Stoch RSI condition was met while this device was not watching"
+      }
+    },
+    {
+      "name": "missed price checked before missed stoch when not firing",
+      "plan": {
+        "id": "p46",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_and_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 200000,
+        "pausedAt": 0,
+        "priceSatisfied": false,
+        "stochSatisfied": false,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": true,
+        "stochWhileUnwatched": true
+      },
+      "expected": {
+        "action": "notify_missed",
+        "reason": "price level was crossed while this device was not watching"
+      }
+    },
+    {
+      "name": "missed price checked before missed stoch when firing",
+      "plan": {
+        "id": "p47",
+        "botId": "b1",
+        "symbol": "XRP_USDT_PERP",
+        "createdAt": 0,
+        "reference": { "price": 2.45, "confirmedAt": 0 },
+        "price": { "up": 2.49, "down": 2.41, "executor": "device", "antiWick": { "mode": "none" } },
+        "stoch": {
+          "timeframes": ["5m"],
+          "required": 1,
+          "condition": { "kind": "k_cross_up_out_of_os" },
+          "evaluate": "candle_close"
+        },
+        "combine": "stoch_or_price",
+        "minPauseMs": 0,
+        "askFirst": false,
+        "source": "pause"
+      },
+      "inputs": {
+        "now": 200000,
+        "pausedAt": 0,
+        "priceSatisfied": true,
+        "stochSatisfied": true,
+        "lastWatchedAt": 100000,
+        "crossedWhileUnwatched": true,
+        "stochWhileUnwatched": true
+      },
+      "expected": { "action": "notify_missed", "reason": "price level reached" }
+    }
+  ],
+  "priceWatcher": [
+    {
+      "name": "none mode: up and down exact boundary and reset",
+      "up": 2.5,
+      "down": 2.4,
+      "antiWick": { "mode": "none" },
+      "events": [
+        { "type": "price", "price": 2.45, "ts": 0 },
+        { "type": "price", "price": 2.5, "ts": 1000 },
+        { "type": "price", "price": 2.49, "ts": 2000 },
+        { "type": "price", "price": 2.4, "ts": 3000 },
+        { "type": "price", "price": 2.41, "ts": 4000 }
+      ],
+      "expected": [null, "up", null, "down", null]
+    },
+    {
+      "name": "hold mode: wick resets timer, exact hold duration confirms, drop back resets",
+      "up": 2.5,
+      "down": null,
+      "antiWick": { "mode": "hold", "ms": 30000 },
+      "events": [
+        { "type": "price", "price": 2.51, "ts": 0 },
+        { "type": "price", "price": 2.52, "ts": 29999 },
+        { "type": "price", "price": 2.49, "ts": 30000 },
+        { "type": "price", "price": 2.5, "ts": 40000 },
+        { "type": "price", "price": 2.51, "ts": 69999 },
+        { "type": "price", "price": 2.5, "ts": 70000 },
+        { "type": "price", "price": 2.49, "ts": 71000 },
+        { "type": "price", "price": 2.55, "ts": 72000 },
+        { "type": "price", "price": 2.55, "ts": 102000 }
+      ],
+      "expected": [null, null, null, null, null, "up", null, null, "up"]
+    },
+    {
+      "name": "hold mode: down side confirms and resets",
+      "up": null,
+      "down": 2.4,
+      "antiWick": { "mode": "hold", "ms": 10000 },
+      "events": [
+        { "type": "price", "price": 2.39, "ts": 1000 },
+        { "type": "price", "price": 2.4, "ts": 11000 },
+        { "type": "price", "price": 2.41, "ts": 12000 }
+      ],
+      "expected": [null, "down", null]
+    },
+    {
+      "name": "candle_close_1m: ignores live ticks and forming candles, confirms on closed candle, resets on close and live drop",
+      "up": 2.5,
+      "down": 2.4,
+      "antiWick": { "mode": "candle_close_1m" },
+      "events": [
+        { "type": "price", "price": 2.55, "ts": 1000 },
+        { "type": "candle", "close": 2.55, "closed": false },
+        { "type": "candle", "close": 2.49, "closed": true },
+        { "type": "candle", "close": 2.5, "closed": true },
+        { "type": "price", "price": 2.52, "ts": 65000 },
+        { "type": "price", "price": 2.48, "ts": 70000 },
+        { "type": "candle", "close": 2.4, "closed": true },
+        { "type": "candle", "close": 2.42, "closed": false },
+        { "type": "candle", "close": 2.42, "closed": true }
+      ],
+      "expected": [null, null, null, "up", "up", null, "down", "down", null]
+    },
+    {
+      "name": "candle event ignored when antiWick mode is hold",
+      "up": 2.5,
+      "down": null,
+      "antiWick": { "mode": "hold", "ms": 30000 },
+      "events": [
+        { "type": "candle", "close": 2.6, "closed": true },
+        { "type": "price", "price": 2.6, "ts": 0 },
+        { "type": "price", "price": 2.6, "ts": 30000 },
+        { "type": "candle", "close": 2.4, "closed": true }
+      ],
+      "expected": [null, null, "up", "up"]
+    }
+  ],
+  "stochTracker": [
+    {
+      "name": "k_cross_up_out_of_os default level and post-fire latch",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_up_out_of_os" },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 15, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 20, "d": 50, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 20.1, "d": 50, "openTime": 600000, "closed": true },
+        { "timeframe": "5m", "k": 10, "d": 50, "openTime": 900000, "closed": true }
+      ],
+      "expected": [false, false, true, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "k_cross_up_out_of_os custom level",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_up_out_of_os", "level": 15 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 18, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 25, "d": 50, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 14, "d": 50, "openTime": 600000, "closed": true },
+        { "timeframe": "5m", "k": 16, "d": 50, "openTime": 900000, "closed": true }
+      ],
+      "expected": [false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "k_cross_down_out_of_ob default level",
+      "config": {
+        "timeframes": ["15m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_down_out_of_ob" },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "15m", "k": 85, "d": 80, "openTime": 0, "closed": true },
+        { "timeframe": "15m", "k": 80, "d": 80, "openTime": 900000, "closed": true },
+        { "timeframe": "15m", "k": 79.9, "d": 80, "openTime": 1800000, "closed": true }
+      ],
+      "expected": [false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "k_cross_down_out_of_ob custom level",
+      "config": {
+        "timeframes": ["15m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_down_out_of_ob", "level": 90 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "15m", "k": 85, "d": 80, "openTime": 0, "closed": true },
+        { "timeframe": "15m", "k": 78, "d": 80, "openTime": 900000, "closed": true },
+        { "timeframe": "15m", "k": 92, "d": 85, "openTime": 1800000, "closed": true },
+        { "timeframe": "15m", "k": 88, "d": 85, "openTime": 2700000, "closed": true }
+      ],
+      "expected": [false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "k_cross_out_of_extreme default levels (cross up from OS)",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_out_of_extreme" },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 18, "d": 20, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 22, "d": 20, "openTime": 300000, "closed": true }
+      ],
+      "expected": [false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "k_cross_out_of_extreme custom low/high (cross down from OB)",
+      "config": {
+        "timeframes": ["15m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_out_of_extreme", "low": 10, "high": 90 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "15m", "k": 15, "d": 20, "openTime": 0, "closed": true },
+        { "timeframe": "15m", "k": 25, "d": 20, "openTime": 900000, "closed": true },
+        { "timeframe": "15m", "k": 92, "d": 85, "openTime": 1800000, "closed": true },
+        { "timeframe": "15m", "k": 89, "d": 85, "openTime": 2700000, "closed": true }
+      ],
+      "expected": [false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "kd_bull_cross_in_os ignores cross outside OS, fires inside OS",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "kd_bull_cross_in_os" },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 40, "d": 45, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 50, "d": 45, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 10, "d": 12, "openTime": 600000, "closed": true },
+        { "timeframe": "5m", "k": 14, "d": 12, "openTime": 900000, "closed": true }
+      ],
+      "expected": [false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "kd_bull_cross_in_os custom level",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "kd_bull_cross_in_os", "level": 30 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 25, "d": 28, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 32, "d": 30, "openTime": 300000, "closed": true }
+      ],
+      "expected": [false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "kd_bear_cross_in_ob ignores cross outside OB, fires inside OB",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "kd_bear_cross_in_ob" },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 50, "d": 40, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 35, "d": 40, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 88, "d": 85, "openTime": 600000, "closed": true },
+        { "timeframe": "5m", "k": 82, "d": 85, "openTime": 900000, "closed": true }
+      ],
+      "expected": [false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "kd_bear_cross_in_ob custom level",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "kd_bear_cross_in_ob", "level": 70 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 74, "d": 72, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 68, "d": 71, "openTime": 300000, "closed": true }
+      ],
+      "expected": [false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "kd_cross_in_extreme custom low/high (bull in OS)",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "kd_cross_in_extreme", "low": 15, "high": 85 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 18, "d": 19, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 22, "d": 19, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 10, "d": 12, "openTime": 600000, "closed": true },
+        { "timeframe": "5m", "k": 14, "d": 12, "openTime": 900000, "closed": true }
+      ],
+      "expected": [false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "kd_cross_in_extreme default levels (bear in OB)",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "kd_cross_in_extreme" },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 84, "d": 82, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 79, "d": 81, "openTime": 300000, "closed": true }
+      ],
+      "expected": [false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "k_level already true at arming waits for reset then fires",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_level", "op": "<=", "level": 20 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 10, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 15, "d": 50, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 30, "d": 50, "openTime": 600000, "closed": true },
+        { "timeframe": "5m", "k": 20, "d": 50, "openTime": 900000, "closed": true }
+      ],
+      "expected": [false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "k_level already true at arming ends in waiting_for_setup when never reset",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_level", "op": ">=", "level": 80 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 85, "d": 80, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 90, "d": 85, "openTime": 300000, "closed": true }
+      ],
+      "expected": [false, false],
+      "finalState": "waiting_for_setup"
+    },
+    {
+      "name": "k_level stays armed when not yet reached",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_level", "op": ">=", "level": 80 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 50, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 79.9, "d": 60, "openTime": 300000, "closed": true }
+      ],
+      "expected": [false, false],
+      "finalState": "armed"
+    },
+    {
+      "name": "k_extreme both bounds with arming reset",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_extreme", "low": 5, "high": 95 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 3, "d": 10, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 50, "d": 40, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 95, "d": 85, "openTime": 600000, "closed": true }
+      ],
+      "expected": [false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "k_extreme null low disables lower bound",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_extreme", "low": null, "high": 90 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 50, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 5, "d": 10, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 90, "d": 80, "openTime": 600000, "closed": true }
+      ],
+      "expected": [false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "k_extreme null high disables upper bound",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_extreme", "low": 10, "high": null },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 50, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 95, "d": 90, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 10, "d": 20, "openTime": 600000, "closed": true }
+      ],
+      "expected": [false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "N-of-M timeframes: 2 of 3 must be met at the same time",
+      "config": {
+        "timeframes": ["5m", "15m", "1h"],
+        "required": 2,
+        "condition": { "kind": "k_cross_up_out_of_os" },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 15, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "15m", "k": 15, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 25, "d": 50, "openTime": 300000, "closed": true },
+        { "timeframe": "5m", "k": 30, "d": 50, "openTime": 600000, "closed": true },
+        { "timeframe": "15m", "k": 25, "d": 50, "openTime": 900000, "closed": true },
+        { "timeframe": "5m", "k": 15, "d": 50, "openTime": 900000, "closed": true },
+        { "timeframe": "5m", "k": 25, "d": 50, "openTime": 1200000, "closed": true }
+      ],
+      "expected": [false, false, false, false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "N-of-M timeframes: 3 of 3",
+      "config": {
+        "timeframes": ["5m", "15m", "1h"],
+        "required": 3,
+        "condition": { "kind": "k_level", "op": ">=", "level": 80 },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 50, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "15m", "k": 50, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "1h", "k": 50, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 85, "d": 80, "openTime": 300000, "closed": true },
+        { "timeframe": "15m", "k": 85, "d": 80, "openTime": 900000, "closed": true },
+        { "timeframe": "1h", "k": 85, "d": 80, "openTime": 3600000, "closed": true }
+      ],
+      "expected": [false, false, false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "candle_close ignores forming candles and unwatched timeframes",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_up_out_of_os" },
+        "evaluate": "candle_close"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "15m", "k": 10, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 15, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 30, "d": 50, "openTime": 300000, "closed": false },
+        { "timeframe": "5m", "k": 25, "d": 50, "openTime": 300000, "closed": true }
+      ],
+      "expected": [false, false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "live mode compares with previous closed candle and fires on forming candle",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_up_out_of_os" },
+        "evaluate": "live"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 15, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 25, "d": 50, "openTime": 300000, "closed": false }
+      ],
+      "expected": [false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "live mode: same-candle forming readings do not transition against each other",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_up_out_of_os" },
+        "evaluate": "live"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 15, "d": 50, "openTime": 300000, "closed": false },
+        { "timeframe": "5m", "k": 25, "d": 50, "openTime": 300000, "closed": false },
+        { "timeframe": "5m", "k": 25, "d": 50, "openTime": 600000, "closed": false }
+      ],
+      "expected": [false, false, true],
+      "finalState": "fired"
+    },
+    {
+      "name": "live mode: after closed candle, second reading of same forming candle is not compared until next candle",
+      "config": {
+        "timeframes": ["5m"],
+        "required": 1,
+        "condition": { "kind": "k_cross_up_out_of_os" },
+        "evaluate": "live"
+      },
+      "levels": { "overbought": 80, "oversold": 20 },
+      "observations": [
+        { "timeframe": "5m", "k": 15, "d": 50, "openTime": 0, "closed": true },
+        { "timeframe": "5m", "k": 18, "d": 50, "openTime": 300000, "closed": false },
+        { "timeframe": "5m", "k": 25, "d": 50, "openTime": 300000, "closed": false },
+        { "timeframe": "5m", "k": 25, "d": 50, "openTime": 600000, "closed": false }
+      ],
+      "expected": [false, false, false, true],
+      "finalState": "fired"
+    }
+  ],
+  "crossedDuringGap": [
+    {
+      "name": "empty candles returns null",
+      "up": 2.5,
+      "down": 2.4,
+      "candles": [],
+      "expected": null
+    },
+    {
+      "name": "no candle crosses either level",
+      "up": 2.5,
+      "down": 2.4,
+      "candles": [
+        { "high": 2.49, "low": 2.41 },
+        { "high": 2.48, "low": 2.42 }
+      ],
+      "expected": null
+    },
+    {
+      "name": "crosses up strictly above",
+      "up": 2.5,
+      "down": 2.4,
+      "candles": [
+        { "high": 2.47, "low": 2.42 },
+        { "high": 2.51, "low": 2.43 }
+      ],
+      "expected": "up"
+    },
+    {
+      "name": "crosses up on exact boundary",
+      "up": 2.5,
+      "down": 2.4,
+      "candles": [{ "high": 2.5, "low": 2.45 }],
+      "expected": "up"
+    },
+    {
+      "name": "crosses down strictly below",
+      "up": 2.5,
+      "down": 2.4,
+      "candles": [
+        { "high": 2.47, "low": 2.42 },
+        { "high": 2.46, "low": 2.39 }
+      ],
+      "expected": "down"
+    },
+    {
+      "name": "crosses down on exact boundary",
+      "up": 2.5,
+      "down": 2.4,
+      "candles": [{ "high": 2.45, "low": 2.4 }],
+      "expected": "down"
+    },
+    {
+      "name": "up null only checks down",
+      "up": null,
+      "down": 2.4,
+      "candles": [
+        { "high": 3.0, "low": 2.45 },
+        { "high": 2.46, "low": 2.38 }
+      ],
+      "expected": "down"
+    },
+    {
+      "name": "down null only checks up",
+      "up": 2.5,
+      "down": null,
+      "candles": [
+        { "high": 2.48, "low": 1.0 },
+        { "high": 2.52, "low": 2.4 }
+      ],
+      "expected": "up"
+    },
+    {
+      "name": "both levels null returns null",
+      "up": null,
+      "down": null,
+      "candles": [{ "high": 100, "low": 0.1 }],
+      "expected": null
+    },
+    {
+      "name": "same candle crossing both prefers up",
+      "up": 2.5,
+      "down": 2.4,
+      "candles": [{ "high": 2.55, "low": 2.35 }],
+      "expected": "up"
+    },
+    {
+      "name": "earlier candle down wins over later candle up",
+      "up": 2.5,
+      "down": 2.4,
+      "candles": [
+        { "high": 2.45, "low": 2.39 },
+        { "high": 2.55, "low": 2.45 }
+      ],
+      "expected": "down"
+    }
+  ]
+}

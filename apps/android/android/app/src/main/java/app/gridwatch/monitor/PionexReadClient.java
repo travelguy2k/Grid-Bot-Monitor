@@ -19,9 +19,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Minimal read-only Pionex client for the background job and widget.
- * It can only send GET requests to the four paths below; it has no code path for pause, resume or
- * anything else. (The app itself uses the full TypeScript client with its own allowlist.)
+ * Minimal read-only Pionex client for the background job, widget, and resume watcher market reads.
+ * It can only send GET requests to the five paths below; it has no code path for pause, resume or
+ * anything else. (Allowlisted background resume POSTs live exclusively in ResumeClient.)
  */
 public final class PionexReadClient {
 
@@ -37,9 +37,20 @@ public final class PionexReadClient {
 
     public static final class PionexException extends IOException {
         public final String code;
+        public final int httpStatus;
+
         PionexException(String code, String message) {
+            this(code, message, 0);
+        }
+
+        PionexException(String code, String message, int httpStatus) {
             super(message);
             this.code = code;
+            this.httpStatus = httpStatus;
+        }
+
+        public boolean isRateLimited() {
+            return httpStatus == 429 || "RATE_LIMITED".equals(code);
         }
     }
 
@@ -86,6 +97,7 @@ public final class PionexReadClient {
             c.setRequestMethod("GET");
             c.setConnectTimeout(10_000);
             c.setReadTimeout(15_000);
+            c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
             int status = c.getResponseCode();
@@ -102,15 +114,15 @@ public final class PionexReadClient {
         try {
             j = new JSONObject(body);
         } catch (JSONException e) {
-            if (status == 429) throw new PionexException("RATE_LIMITED", "Too many requests");
-            throw new PionexException("BAD_RESPONSE", "Unexpected response (HTTP " + status + ")");
+            if (status == 429) throw new PionexException("RATE_LIMITED", "Too many requests", status);
+            throw new PionexException("BAD_RESPONSE", "Unexpected response (HTTP " + status + ")", status);
         }
         boolean failed = (j.has("result") && !j.optBoolean("result", true))
             || (!j.has("result") && j.has("code") && j.optInt("code", 0) != 0)
             || status >= 400;
         if (failed) {
             String code = j.optString("reason", j.optString("code", "HTTP_" + status));
-            throw new PionexException(code, j.optString("message", "Pionex refused the request"));
+            throw new PionexException(code, j.optString("message", "Pionex refused the request"), status);
         }
         JSONObject data = j.optJSONObject("data");
         return data == null ? new JSONObject() : data;
@@ -154,6 +166,37 @@ public final class PionexReadClient {
             if (t != null && c != null) out.add(new double[] {t, c});
         }
         out.sort((a, b) -> Double.compare(a[0], b[0]));
+        return out;
+    }
+
+    /**
+     * Public candles with high, low, and close, oldest first. Pionex returns newest first and caps
+     * limit at 500. Each candle is marked closed at fetch time using ResumeWatchEngine.isCandleClosedAt.
+     */
+    public List<ResumeRules.Candle> klinesCandles(
+            String symbol, String interval, int limit, long intervalMs, long now) throws IOException {
+        Map<String, String> q = new HashMap<>();
+        q.put("symbol", symbol);
+        q.put("interval", interval);
+        q.put("limit", String.valueOf(Math.min(500, Math.max(1, limit))));
+        JSONArray k = get("/api/v1/market/klines", q, false).optJSONArray("klines");
+        List<ResumeRules.Candle> out = new ArrayList<>();
+        if (k == null) return out;
+        for (int i = 0; i < k.length(); i++) {
+            JSONObject o = k.optJSONObject(i);
+            if (o == null) continue;
+            Double t = num(o.opt("time"));
+            Double c = num(o.opt("close"));
+            if (t == null || c == null) continue;
+            Double h = num(o.opt("high"));
+            Double l = num(o.opt("low"));
+            long openTime = t.longValue();
+            double high = h != null ? h : c;
+            double low = l != null ? l : c;
+            boolean closed = ResumeWatchEngine.isCandleClosedAt(openTime, intervalMs, now);
+            out.add(new ResumeRules.Candle(openTime, high, low, c, closed));
+        }
+        out.sort((a, b) -> Long.compare(a.openTime, b.openTime));
         return out;
     }
 

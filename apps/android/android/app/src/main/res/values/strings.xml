@@ -6,4 +6,7 @@
     <string name="custom_url_scheme">app.gridpilot.android</string>
     <string name="widget_large_desc">Equity, today\'s profit, a mini gauge and your bots</string>
     <string name="widget_small_desc">Equity, today\'s profit and bot status</string>
+    <string name="resume_watch_channel_name">Background resume watcher</string>
+    <string name="resume_watch_channel_desc">Shows which paused bots GridPilot is watching in the background</string>
+    <string name="resume_watch_fgs_subtype">Watches user-armed grid bot resume conditions (price, Stoch RSI, and timer) while the phone sleeps and sends the user-configured resume when triggered</string>
 </resources>

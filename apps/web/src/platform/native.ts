@@ -1,5 +1,10 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { isAllowedUrl, type HttpRequest, type HttpResponse, type Transport } from '@gridwatch/core';
+import {
+  parseNativeResumeState,
+  type NativeResumePlanPayload,
+  type NativeResumeState,
+} from '../engine/nativeResume';
 
 /**
  * Native shells (the Android app today, the Mac app later) can call Pionex directly: no CORS, no
@@ -21,6 +26,11 @@ const desktop: DesktopBridge | undefined = (globalThis as { gridwatchDesktop?: D
 /** The Mac app (as opposed to the Android app). */
 export function isDesktop(): boolean {
   return desktop !== undefined;
+}
+
+/** The Android phone app (as opposed to the Mac app or a browser). */
+export function isAndroid(): boolean {
+  return Capacitor.isNativePlatform() && !isDesktop();
 }
 
 /** Adds a line to the Mac app's log (nothing elsewhere). Never pass keys or signatures. */
@@ -112,7 +122,7 @@ export interface WidgetSnapshot {
   equity: number | null;
   todayPnl: number | null;
   bots: WidgetBot[];
-  /** Off when notifications are off in Settings. Alerts only: the background job never pauses or resumes. */
+  /** Off when notifications are off in Settings. Alerts only: Stoch RSI alerts never pause or resume. */
   stochAlert?: BackgroundStochAlert;
 }
 
@@ -130,6 +140,13 @@ interface GridWatchNativePlugin {
   notificationStatus(): Promise<{ state: NotifyPermission }>;
   requestNotifications(): Promise<{ state: NotifyPermission }>;
   openNotificationSettings(): Promise<void>;
+  syncResumePlans?(o: { json: string }): Promise<void>;
+  readResumeState?(): Promise<{ json: string | NativeResumeState }>;
+  ackResumeOutcomes?(o: { ids: string[] }): Promise<void>;
+  claimResume?(o: { planId: string }): Promise<{ granted: boolean; status?: ClaimResumeStatus }>;
+  finishResumeClaim?(o: { planId: string; ok: boolean; message: string }): Promise<void>;
+  batteryStatus?(): Promise<{ unrestricted: boolean }>;
+  openBatterySettings?(): Promise<void>;
 }
 
 /** granted, prompt (can still ask) or denied (turned off in the phone's or browser's settings). */
@@ -137,7 +154,7 @@ export type NotifyPermission = 'granted' | 'prompt' | 'denied';
 
 const Native: GridWatchNativePlugin = desktop ?? registerPlugin<GridWatchNativePlugin>('GridWatchNative');
 
-/** Lets the background job and widget read bots (read-only GETs) while the app is closed. */
+/** Saves the key in native secure storage for the widget, background checks, and Android background resume plans. */
 export async function shareKeyWithBackground(key: string, secret: string): Promise<void> {
   if (!isNative()) return;
   await Native.saveCredentials({ key, secret });
@@ -238,5 +255,126 @@ export async function appVersion(): Promise<string | null> {
     return v ? (v.startsWith('v') ? v : `v${v}`) : null;
   } catch {
     return null;
+  }
+}
+
+function isUnimplemented(e: unknown): boolean {
+  if (!e || typeof e !== 'object') return false;
+  const rec = e as { code?: unknown; message?: unknown };
+  return (
+    rec.code === 'UNIMPLEMENTED' ||
+    (typeof rec.message === 'string' && rec.message.toLowerCase().includes('not implemented'))
+  );
+}
+
+/**
+ * Android only: replaces the full set of device-watched resume plans in the foreground service.
+ * No-op on desktop and in a browser.
+ */
+export async function syncResumePlans(plans: NativeResumePlanPayload[]): Promise<boolean> {
+  if (!isAndroid() || !Native.syncResumePlans) return false;
+  try {
+    await Native.syncResumePlans({ json: JSON.stringify({ plans }) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Android only: reads the background resume service's plan statuses, outcomes and running flag.
+ * Returns null on desktop, in a browser, or if not supported.
+ */
+export async function readResumeState(): Promise<NativeResumeState | null> {
+  if (!isAndroid() || !Native.readResumeState) return null;
+  try {
+    const r = await Native.readResumeState();
+    return parseNativeResumeState(r?.json);
+  } catch {
+    return null;
+  }
+}
+
+/** Android only: acknowledges applied outcome IDs so the background store can drop them. */
+export async function ackResumeOutcomes(ids: string[]): Promise<boolean> {
+  if (!isAndroid() || !Native.ackResumeOutcomes || !ids.length) return false;
+  try {
+    await Native.ackResumeOutcomes({ ids });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type ClaimResumeStatus = 'granted' | 'firing' | 'finished' | 'unknown' | 'error';
+
+export interface ClaimResumeResult {
+  supported: boolean;
+  granted: boolean;
+  status: ClaimResumeStatus;
+}
+
+const VALID_CLAIM_STATUSES = new Set<ClaimResumeStatus>([
+  'granted',
+  'firing',
+  'finished',
+  'unknown',
+  'error',
+]);
+
+/**
+ * Android only: atomically claims a plan before sending a resume from the web view so the phone
+ * service and web view can never double-send. Returns { supported: false, granted: true, status: 'granted' }
+ * on desktop and in a browser.
+ */
+export async function claimResume(planId: string): Promise<ClaimResumeResult> {
+  if (!isAndroid() || !Native.claimResume) return { supported: false, granted: true, status: 'granted' };
+  try {
+    const r = await Native.claimResume({ planId });
+    const granted = !!r?.granted;
+    const rawStatus =
+      typeof r?.status === 'string' && VALID_CLAIM_STATUSES.has(r.status as ClaimResumeStatus)
+        ? (r.status as ClaimResumeStatus)
+        : null;
+    const status: ClaimResumeStatus = rawStatus ?? (granted ? 'granted' : 'error');
+    return { supported: true, granted: granted && status === 'granted', status };
+  } catch (e) {
+    if (isUnimplemented(e)) return { supported: false, granted: true, status: 'granted' };
+    return { supported: true, granted: false, status: 'error' };
+  }
+}
+
+/** Android only: releases a previously granted web resume claim with its outcome. No-op elsewhere. */
+export async function finishResumeClaim(planId: string, ok: boolean, message: string): Promise<void> {
+  if (!isAndroid() || !Native.finishResumeClaim) return;
+  try {
+    await Native.finishResumeClaim({ planId, ok, message });
+  } catch {
+    // Best-effort handoff.
+  }
+}
+
+/**
+ * Android only: checks PowerManager.isIgnoringBatteryOptimizations.
+ * Returns { supported: false, unrestricted: true } on desktop and in a browser.
+ */
+export async function batteryStatus(): Promise<{ supported: boolean; unrestricted: boolean }> {
+  if (!isAndroid() || !Native.batteryStatus) return { supported: false, unrestricted: true };
+  try {
+    const r = await Native.batteryStatus();
+    return { supported: true, unrestricted: !!r?.unrestricted };
+  } catch {
+    return { supported: false, unrestricted: true };
+  }
+}
+
+/** Android only: opens this app's details page in system settings so the user can set Battery > Unrestricted. */
+export async function openBatterySettings(): Promise<boolean> {
+  if (!isAndroid() || !Native.openBatterySettings) return false;
+  try {
+    await Native.openBatterySettings();
+    return true;
+  } catch {
+    return false;
   }
 }

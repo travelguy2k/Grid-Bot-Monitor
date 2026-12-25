@@ -101,8 +101,9 @@
               and request signature (never your API secret).
             </td>
             <td>
-              Whenever you connect an API key and the app or its Android background widget/alert
-              worker runs.
+              Whenever you connect an API key and the app runs, its 15-minute Android widget/alert
+              refresh job runs (read-only), or its Android foreground resume watcher is watching a
+              paused bot's device-side resume plan.
             </td>
           </tr>
           <tr>
@@ -116,6 +117,26 @@
         Nothing else leaves your device. No third-party scripts, trackers, telemetry, or external
         font CDNs are loaded.
       </p>
+
+      <h2>Android background activity</h2>
+      <ul>
+        <li>
+          <strong>Resume-watcher foreground service:</strong> When a bot is paused with a
+          device-side resume plan (such as Stoch RSI, a timer, anti-wick, ask-first, or combined
+          conditions), GridPilot runs a foreground service with an ongoing notification. It reads
+          your API key from the Android Keystore, contacts only Pionex, and is limited to read-only
+          market/status checks plus <code>futuresGrid/resumeCheck</code> and an immediate
+          <code>futuresGrid/resume</code> (it cannot pause, create, cancel, or adjust bots). It
+          stops automatically when no watched plans remain. If watching is interrupted for more
+          than 90 seconds, it asks instead of resuming late. Set battery usage to
+          <strong>Unrestricted</strong> for background watching; Android, battery limits, loss of
+          network, or a reboot before first unlock can still stop it.
+        </li>
+        <li>
+          <strong>15-minute refresh job and widgets:</strong> The periodic background refresh
+          worker and home-screen widgets remain strictly read-only and never pause or resume bots.
+        </li>
+      </ul>
 
       <h2>What stays on your device</h2>
       <ul>
@@ -137,8 +158,8 @@
       <h2>Deleting your data</h2>
       <p>
         Open <strong>Settings → Delete all data</strong> inside GridPilot at any time to permanently
-        erase stored API credentials, settings, logs, snapshots, and resume plans from your device,
-        or uninstall the app.
+        erase stored API credentials, settings, logs, snapshots, and resume plans from your device
+        (and stop the Android background resume watcher), or uninstall the app.
       </p>
 
       <h2>Transparency &amp; disclaimer</h2>

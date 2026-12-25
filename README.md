@@ -19,7 +19,8 @@ and Touch ID is asked before pause or resume.
 - Not affiliated with Pionex. Not financial advice; use at your own risk.
 
 > Status: **v0.1.18** — shared `core` package, phone-first web app, Android app (Capacitor +
-> 15-minute background refresh, home-screen widgets, and phone/watch alerts), and macOS app
+> foreground resume watcher for device-side plans, 15-minute read-only background refresh,
+> home-screen widgets, and phone/watch alerts), and macOS app
 > (Electron + Keychain + Touch ID + WidgetKit desktop widget). (Previously named GridWatch.)
 
 ## Trust model in one paragraph
@@ -28,7 +29,11 @@ Requests are signed on your device and sent from your device straight to Pionex.
 accounts, no user database and no analytics. The hosting server only serves static files and an
 optional anonymous price-alert service that uses public market data. The app can send exactly
 four kinds of write request (futures grid pause/resume and their dry-run checks), enforced in
-`packages/core/src/pionex/allowlist.ts` before any request is built. See `PRIVACY.md` and `SECURITY.md`.
+`packages/core/src/pionex/allowlist.ts` before any request is built. On Android, the background
+resume-watcher foreground service is narrower still: it reads the key kept in the Android Keystore,
+contacts only Pionex, and can send only `futuresGrid/resumeCheck` and an immediate
+`futuresGrid/resume` (no pause, create, cancel, or adjust). The 15-minute background refresh job
+and the home-screen widgets themselves never pause or resume. See `PRIVACY.md` and `SECURITY.md`.
 
 ## Important Pionex facts (Phase 0, Dec 2026)
 
@@ -37,8 +42,17 @@ four kinds of write request (futures grid pause/resume and their dry-run checks)
   against your real key through the optional localhost-only [personal relay](tools/personal-relay/README.md).
 - Pause/resume needs the **Bot trading** key permission. There's nothing narrower, and it also
   allows creating/cancelling bots, which is why the app-side allowlist matters.
-- Pionex can **resume a paused futures grid at a price on its own servers**. GridWatch uses that for
+- Pionex can **resume a paused futures grid at a price on its own servers**. GridPilot uses that for
   plain price triggers and Quick Pause, so they work while your phone sleeps.
+- **Device-side resume plans on Android** (Stoch RSI, timer, anti-wick, ask-first, or combined
+  conditions) are watched by a native foreground service while a bot is paused, showing an ongoing
+  notification. It uses the key kept in the Android Keystore, contacts only Pionex, and can send
+  only `resumeCheck` and an immediate `resume` (never pause, create, cancel, or adjust). If
+  watching is interrupted for more than 90 seconds, it asks instead of resuming late. Set
+  GridPilot's battery setting to **Unrestricted** (on Samsung devices, also remove it from
+  Sleeping apps). Background watching is best-effort and cannot be guaranteed: Android, battery
+  limits, no network, or a reboot before first unlock can stop it. The 15-minute background
+  refresh job and the home-screen widgets themselves still never pause or resume.
 - There's **no bot fill history** endpoint. Daily grid counts come from snapshots, so history starts
   when the app first sees a bot.
 
@@ -51,7 +65,8 @@ packages/core     platform-neutral TypeScript: Pionex client, signing, allowlist
                   gauge model, spike detector, Stoch RSI, triggers, stats, events, mock Pionex
 tools/personal-relay   optional localhost-only relay for the browser version (Node 22, no deps)
 apps/web          phone-first PWA: React 19, Vite, Tailwind v4
-apps/android      Capacitor Android shell, Keystore vault, background worker, widgets & watch alerts
+apps/android      Capacitor Android shell, Keystore vault, resume-watcher foreground service,
+                  15-minute read-only refresh worker, widgets & watch alerts
 apps/desktop      Electron macOS app (Keychain, Touch ID, direct Pionex transport) + SwiftUI widget
 deploy/           local, Hostinger VPS and self-host bundles (planned)
 phase0/           Pionex API findings and the CORS test page
@@ -101,8 +116,10 @@ runs against it unchanged, so the whole product can be demoed without a key.
 
 ## Shared test vectors
 
-`packages/core/test/vectors/signing-vectors.json` holds the signing vectors from Pionex's docs.
-The Swift and Kotlin ports in Phases 5–6 must pass the same file.
+- `packages/core/test/vectors/signing-vectors.json` holds the signing vectors from Pionex's docs.
+- `packages/core/test/vectors/resume-vectors.json` holds the shared resume-plan, price-watcher,
+  Stoch RSI tracker, and gap-check vectors that both TypeScript (`packages/core`) and Android Java
+  (`apps/android`) must pass.
 
 ## Licence
 

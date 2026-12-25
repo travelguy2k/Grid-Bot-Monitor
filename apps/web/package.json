@@ -9,7 +9,7 @@
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview --port 5173",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "echo 'web: run pnpm e2e for browser tests'",
+    "test": "vitest run",
     "e2e": "playwright test --trace off",
     "build:standalone": "vite build --mode standalone"
   },
@@ -34,6 +34,7 @@
     "typescript": "^5.7.2",
     "vite": "^8.4.2",
     "vite-plugin-pwa": "^2.0.0",
-    "vite-plugin-singlefile": "^2.3.4"
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^3.2.7"
   }
 }

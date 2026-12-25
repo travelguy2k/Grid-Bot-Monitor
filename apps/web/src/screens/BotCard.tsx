@@ -1,7 +1,10 @@
 import { describeCondition, summarizePlan } from '@gridwatch/core';
 import { engine, short, type BotView } from '../engine/engine';
+import { isDeviceWatchedPlan, isNativeWatcherHealthy } from '../engine/nativeResume';
 import { summarizeTriggerProfile } from '../engine/triggerProfiles';
 import { useStore } from '../engine/store';
+import { isAndroid } from '../platform/native';
+import { BatteryUnrestrictedCard } from '../ui/BatteryCard';
 import { DayRangeBar } from '../ui/DayRangeBar';
 import { GridGauge, type GaugeTrigger } from '../ui/GridGauge';
 import { IndicatorBackdrop } from '../ui/IndicatorBackdrop';
@@ -71,6 +74,9 @@ export function BotCard({ id }: { id: string }) {
   const v = useStore(engine.store, (s) => s.bots[id]);
   const settings = useStore(engine.store, (s) => s.settings);
   const conn = useStore(engine.store, (s) => s.connection);
+  const mode = useStore(engine.store, (s) => s.mode);
+  const nativeResume = useStore(engine.store, (s) => s.nativeResume);
+  const batteryUnrestricted = useStore(engine.store, (s) => s.batteryUnrestricted);
   useStore(engine.store, (s) => s.caps);
   const now = useNow(10_000);
   if (!v) return null;
@@ -438,11 +444,33 @@ export function BotCard({ id }: { id: string }) {
             <div className="mt-1 text-muted">{planText ?? 'No auto-resume. Resume by hand when ready.'}</div>
             {v.plan && (
               <div className="mt-1 text-[12px] text-faint">
-                {v.plan.status === 'pionex'
-                  ? 'Pionex is watching this trigger, even with the app closed.'
-                  : v.plan.status === 'watching'
-                    ? 'Watched on this device while the app is open.'
-                    : v.plan.note}
+                {v.plan.status === 'pionex' ? (
+                  'Pionex is watching this trigger, even with the app closed.'
+                ) : v.plan.status === 'watching' ? (
+                  isAndroid() && mode === 'relay' ? (
+                    isNativeWatcherHealthy(nativeResume, v.plan.plan.id, now) ? (
+                      <span className="text-up" data-testid="bg-watch-status">
+                        Watching in the background on this phone.
+                      </span>
+                    ) : nativeResume?.serviceRunning ? (
+                      <span className="text-muted" data-testid="bg-watch-status">
+                        Starting background watch on this phone…
+                      </span>
+                    ) : (
+                      <span className="text-warn" data-testid="bg-watch-status">
+                        Background watcher paused — watching while the app is open.
+                      </span>
+                    )
+                  ) : (
+                    'Watched on this device while the app is open.'
+                  )
+                ) : v.plan.status === 'asking' ? (
+                  <span className="text-warn">{v.plan.note ?? 'Ready to resume.'}</span>
+                ) : v.plan.status === 'failed' ? (
+                  <span className="text-down">{v.plan.note ?? 'Auto-resume failed.'}</span>
+                ) : (
+                  v.plan.note
+                )}
               </div>
             )}
             {d.kind === 'futures_grid' && (d.tpSlActiveWhilePaused?.tp || d.tpSlActiveWhilePaused?.sl) && (
@@ -457,6 +485,12 @@ export function BotCard({ id }: { id: string }) {
             )}
           </button>
         )}
+        {paused &&
+          v.plan &&
+          isAndroid() &&
+          mode === 'relay' &&
+          isDeviceWatchedPlan(v.plan.plan) &&
+          batteryUnrestricted === false && <BatteryUnrestrictedCard className="mt-2" />}
 
         {v.lastError && <div className="mt-2 text-[12px] text-down">{v.lastError}</div>}
 
