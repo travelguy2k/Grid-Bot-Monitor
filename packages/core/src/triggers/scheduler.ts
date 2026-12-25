@@ -10,6 +10,8 @@ export interface PlanInputs {
   lastWatchedAt: number;
   /** Price level crossed while the device was not watching (from gap candles). */
   crossedWhileUnwatched: boolean;
+  /** Stoch RSI condition was met while the device was not watching (from gap candles). */
+  stochWhileUnwatched?: boolean;
 }
 
 export type PlanDecision =
@@ -76,14 +78,37 @@ export function evaluatePlan(plan: ResumePlan, i: PlanInputs): PlanDecision {
     // The timer came due after the device stopped watching, so it is now late.
     const missedTimer = reason === 'timer ended' && gap && timerAt !== null && timerAt > i.lastWatchedAt;
     if (missedTimer || (gap && i.crossedWhileUnwatched)) return { action: 'notify_missed', reason };
+    if (gap && i.stochWhileUnwatched) {
+      return {
+        action: 'notify_missed',
+        reason: 'Stoch RSI condition was met while this device was not watching',
+      };
+    }
     return plan.askFirst ? { action: 'ask', reason } : { action: 'resume', reason };
   }
 
   if (gap && i.crossedWhileUnwatched)
     return { action: 'notify_missed', reason: 'price level was crossed while this device was not watching' };
+  if (gap && i.stochWhileUnwatched) {
+    return {
+      action: 'notify_missed',
+      reason: 'Stoch RSI condition was met while this device was not watching',
+    };
+  }
 
-  if (plan.maxWait && sincePause >= plan.maxWait.ms)
+  if (plan.maxWait && sincePause >= plan.maxWait.ms) {
+    if (plan.maxWait.outcome === 'resume') {
+      // Never resume late if max wait passed during an unwatched gap; askFirst always wins over auto-resume.
+      if (gap && i.pausedAt + plan.maxWait.ms > i.lastWatchedAt) {
+        return {
+          action: 'notify_missed',
+          reason: 'maximum wait passed while this device was not watching',
+        };
+      }
+      if (plan.askFirst) return { action: 'ask', reason: 'maximum wait reached' };
+    }
     return { action: 'max_wait', outcome: plan.maxWait.outcome };
+  }
   return { action: 'wait' };
 }
 
