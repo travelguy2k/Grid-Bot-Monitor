@@ -1,8 +1,8 @@
 package app.gridwatch.monitor;
 
 /**
- * Stoch RSI %K, the same maths as packages/core/src/indicators (TradingView's ta.rma, ta.rsi,
- * ta.stoch and ta.sma). NaN stands for "not enough data yet" (null in the TypeScript version).
+ * Stoch RSI %K and %D, the same maths as packages/core/src/indicators (TradingView's ta.rma,
+ * ta.rsi, ta.stoch and ta.sma). NaN stands for "not enough data yet" (null in the TypeScript version).
  */
 public final class StochRsiCalc {
 
@@ -110,9 +110,28 @@ public final class StochRsiCalc {
         return sma(stoch(rsi(closes, rsiLength), stochLength), kSmoothing);
     }
 
+    /** %D series (SMA of %K) aligned with the %K series. */
+    public static double[] dSeries(double[] kSeries, int dSmoothing) {
+        return sma(kSeries, dSmoothing);
+    }
+
+    /** Both %K (index 0) and %D (index 1) series aligned with the closes. */
+    public static double[][] kdSeries(double[] closes, int rsiLength, int stochLength, int kSmoothing, int dSmoothing) {
+        double[] k = kSeries(closes, rsiLength, stochLength, kSmoothing);
+        double[] d = sma(k, dSmoothing);
+        return new double[][] {k, d};
+    }
+
     /** Latest %K, or NaN while warming up. */
     public static double lastK(double[] closes, int rsiLength, int stochLength, int kSmoothing) {
         double[] k = kSeries(closes, rsiLength, stochLength, kSmoothing);
         return k.length == 0 ? Double.NaN : k[k.length - 1];
+    }
+
+    /** Latest {%K, %D}, with NaN while warming up. */
+    public static double[] lastKd(double[] closes, int rsiLength, int stochLength, int kSmoothing, int dSmoothing) {
+        double[][] kd = kdSeries(closes, rsiLength, stochLength, kSmoothing, dSmoothing);
+        int n = kd[0].length;
+        return n == 0 ? new double[] {Double.NaN, Double.NaN} : new double[] {kd[0][n - 1], kd[1][n - 1]};
     }
 }

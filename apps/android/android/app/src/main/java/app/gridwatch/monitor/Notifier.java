@@ -1,6 +1,7 @@
 package app.gridwatch.monitor;
 
 import android.Manifest;
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -12,10 +13,12 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
-/** Local notifications (alerts only). Tapping one opens the app; nothing here pauses or resumes. */
+/** Local notifications for alerts and the background resume watcher. Tapping one opens the app. */
 public final class Notifier {
 
     static final String CHANNEL = "alerts";
+    static final String CHANNEL_RESUME_WATCH = "resume_watch";
+    static final int ONGOING_NOTIFICATION_ID = 42;
 
     private Notifier() {}
 
@@ -24,8 +27,56 @@ public final class Notifier {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm == null || nm.getNotificationChannel(CHANNEL) != null) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Alerts", NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("Stoch RSI and other GridPilot alerts");
+        ch.setDescription("Stoch RSI, resume watcher, and other GridPilot alerts");
         nm.createNotificationChannel(ch);
+    }
+
+    static void ensureWatchChannel(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null || nm.getNotificationChannel(CHANNEL_RESUME_WATCH) != null) return;
+        NotificationChannel ch = new NotificationChannel(
+            CHANNEL_RESUME_WATCH,
+            ctx.getString(R.string.resume_watch_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        );
+        ch.setDescription(ctx.getString(R.string.resume_watch_channel_desc));
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+    }
+
+    static Notification buildOngoingWatch(Context ctx, String title, String body) {
+        ensureWatchChannel(ctx);
+        Intent open = new Intent(ctx, MainActivity.class)
+            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pi = PendingIntent.getActivity(ctx, 2, open,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        String safeTitle = title == null || title.isEmpty() ? "GridPilot watching bots" : title;
+        String safeBody = body == null ? "" : body;
+        return new NotificationCompat.Builder(ctx, CHANNEL_RESUME_WATCH)
+            .setSmallIcon(R.drawable.ic_stat_gridwatch)
+            .setContentTitle(safeTitle)
+            .setContentText(safeBody)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setSilent(true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pi)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build();
+    }
+
+    static void updateOngoingWatch(Context ctx, String title, String body) {
+        if (!allowed(ctx)) return;
+        try {
+            NotificationManagerCompat.from(ctx).notify(ONGOING_NOTIFICATION_ID, buildOngoingWatch(ctx, title, body));
+        } catch (SecurityException ignored) {
+            // Permission revoked; the foreground service continues running.
+        }
     }
 
     public static boolean allowed(Context ctx) {

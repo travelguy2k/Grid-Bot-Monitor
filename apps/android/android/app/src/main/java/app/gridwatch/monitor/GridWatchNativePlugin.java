@@ -1,14 +1,18 @@
 package app.gridwatch.monitor;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.Settings;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -16,11 +20,13 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Bridge between the web app and the Android side (see apps/web/src/platform/native.ts).
- * The web app hands over the key once unlocked, so the background job and widget can read bots
- * while the app is closed, and writes the widget snapshot while it's open.
+ * Handles secure key storage, widget snapshots, notifications, battery status, and coordination
+ * with the background resume watcher service.
  */
 @CapacitorPlugin(
     name = "GridWatchNative",
@@ -49,6 +55,8 @@ public class GridWatchNativePlugin extends Plugin {
     public void clearCredentials(PluginCall call) {
         KeyVault.clear(getContext());
         WidgetSnapshot.clear(getContext());
+        PrefsResumeStorage.openStore(getContext()).clear();
+        ResumeWatchService.stopIfRunning(getContext());
         RefreshWorker.cancel(getContext());
         GridWatchWidget.updateAll(getContext());
         call.resolve();
@@ -138,7 +146,7 @@ public class GridWatchNativePlugin extends Plugin {
         call.resolve(r);
     }
 
-    /** Local notification from the app (alerts only; nothing here pauses or resumes). */
+    /** Local notification from the app (alerts only). */
     @PluginMethod
     public void showNotification(PluginCall call) {
         String title = call.getString("title");
@@ -217,6 +225,118 @@ public class GridWatchNativePlugin extends Plugin {
     public void openNotificationSettings(PluginCall call) {
         Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
+        call.resolve();
+    }
+
+    /** Replaces the full set of device-watched resume plans and starts, wakes, or stops the watcher service. */
+    @PluginMethod
+    public void syncResumePlans(PluginCall call) {
+        String json = call.getString("json");
+        if (json == null) {
+            call.reject("Missing plans JSON");
+            return;
+        }
+        try {
+            ResumePlanStore store = PrefsResumeStorage.openStore(getContext());
+            if (!store.replacePlans(json)) {
+                call.reject("Could not persist resume plans");
+                return;
+            }
+            if (store.hasActivePlans()) {
+                ResumeWatchService.ensureRunning(getContext());
+            } else {
+                ResumeWatchService.stopIfRunning(getContext());
+            }
+            call.resolve();
+        } catch (IllegalArgumentException e) {
+            call.reject("Invalid plans JSON", e);
+        } catch (Exception e) {
+            call.reject("Could not sync resume plans", e);
+        }
+    }
+
+    /** Returns {json} with {plans:[...], outcomes:[...], serviceRunning} for the web engine. */
+    @PluginMethod
+    public void readResumeState(PluginCall call) {
+        ResumePlanStore store = PrefsResumeStorage.openStore(getContext());
+        JSObject r = new JSObject();
+        r.put("json", store.readStateJson(ResumeWatchService.isRunning()));
+        call.resolve(r);
+    }
+
+    /** Drops acknowledged background resume outcomes from the native store. */
+    @PluginMethod
+    public void ackResumeOutcomes(PluginCall call) {
+        JSArray arr = call.getArray("ids");
+        List<String> ids = new ArrayList<>();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String id = arr.optString(i, "");
+                if (!id.isEmpty()) ids.add(id);
+            }
+        }
+        ResumePlanStore store = PrefsResumeStorage.openStore(getContext());
+        if (!store.ackOutcomes(ids)) {
+            call.reject("Could not acknowledge resume outcomes");
+            return;
+        }
+        call.resolve();
+    }
+
+    /** Atomically claims a plan for web-side resume execution; resolves {granted, status}. */
+    @PluginMethod
+    public void claimResume(PluginCall call) {
+        String planId = call.getString("planId");
+        if (planId == null || planId.isEmpty()) {
+            call.reject("Missing planId");
+            return;
+        }
+        ResumePlanStore store = PrefsResumeStorage.openStore(getContext());
+        String status = store.claimDetailed(planId, "app");
+        JSObject r = new JSObject();
+        r.put("granted", ResumePlanStore.CLAIM_GRANTED.equals(status));
+        r.put("status", status);
+        call.resolve(r);
+    }
+
+    /** Completes a web-side resume claim and updates or stops the background watcher service. */
+    @PluginMethod
+    public void finishResumeClaim(PluginCall call) {
+        String planId = call.getString("planId");
+        if (planId == null || planId.isEmpty()) {
+            call.reject("Missing planId");
+            return;
+        }
+        boolean ok = Boolean.TRUE.equals(call.getBoolean("ok", false));
+        String message = call.getString("message", "");
+        ResumePlanStore store = PrefsResumeStorage.openStore(getContext());
+        store.finishClaim(planId, ok, message);
+        if (store.hasActivePlans()) {
+            ResumeWatchService.wakeIfRunning();
+        } else {
+            ResumeWatchService.stopIfRunning(getContext());
+        }
+        call.resolve();
+    }
+
+    /** Reports whether Android battery optimization is set to Unrestricted for this app. */
+    @PluginMethod
+    public void batteryStatus(PluginCall call) {
+        PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        boolean unrestricted = pm != null
+            && pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
+        JSObject r = new JSObject();
+        r.put("unrestricted", unrestricted);
+        call.resolve(r);
+    }
+
+    /** Opens this app's system details page so the user can set Battery > Unrestricted. */
+    @PluginMethod
+    public void openBatterySettings(PluginCall call) {
+        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(Uri.fromParts("package", getContext().getPackageName(), null))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         getContext().startActivity(i);
         call.resolve();
