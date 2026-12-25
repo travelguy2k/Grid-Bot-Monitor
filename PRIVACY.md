@@ -12,10 +12,15 @@ GridPilot is a local-first, non-custodial companion app for monitoring and contr
 
 | Destination | What is sent | When |
 | --- | --- | --- |
-| Pionex (`api.pionex.com`, `ws.pionex.com`) | Public market-data requests and HMAC-signed API requests carrying your Pionex API key and request signature (never your API secret) | Whenever you connect an API key and the app or its Android background widget/alert worker runs |
+| Pionex (`api.pionex.com`, `ws.pionex.com`) | Public market-data requests and HMAC-signed API requests carrying your Pionex API key and request signature (never your API secret) | Whenever you connect an API key and the app runs, its 15-minute Android widget/alert refresh job runs (read-only), or its Android foreground resume watcher is watching a paused bot's device-side resume plan |
 | Local personal relay (`127.0.0.1`, optional, browser version only) | The same signed requests above, forwarded locally to Pionex to bypass browser CORS | Only if you manually start the local relay on your own computer |
 
 Nothing else leaves your device. No third-party scripts, trackers, telemetry, or external font CDNs are loaded.
+
+## Android background activity
+
+* **Resume-watcher foreground service:** When a bot is paused with a device-side resume plan (such as Stoch RSI, a timer, anti-wick, ask-first, or combined conditions), GridPilot runs a foreground service with an ongoing notification. It reads your API key from the Android Keystore, contacts only Pionex, and is limited to read-only market/status checks plus `futuresGrid/resumeCheck` and an immediate `futuresGrid/resume` (it cannot pause, create, cancel, or adjust bots). It stops automatically when no watched plans remain. If watching is interrupted for more than 90 seconds, it asks instead of resuming late. Set battery usage to **Unrestricted** for background watching; Android, battery limits, loss of network, or a reboot before first unlock can still stop it.
+* **15-minute refresh job and widgets:** The periodic background refresh worker and home-screen widgets remain strictly read-only and never pause or resume bots.
 
 ## What stays on your device
 
@@ -26,7 +31,7 @@ Nothing else leaves your device. No third-party scripts, trackers, telemetry, or
 
 ## Deleting your data
 
-Open **Settings → Delete all data** inside GridPilot at any time to wipe your stored API credentials, settings, logs, widget snapshots, and resume plans from the device, or uninstall the app.
+Open **Settings → Delete all data** inside GridPilot at any time to wipe your stored API credentials, settings, logs, widget snapshots, and resume plans from the device (and stop the Android background resume watcher), or uninstall the app.
 
 ## Security & transparency
 
